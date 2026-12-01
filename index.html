@@ -2056,6 +2056,1647 @@
       }
     };
 
+    const OBRA_STATUSES = [
+      'PENDIENTE',
+      'EN DEMOLICION',
+      'DEMOLIDO',
+      'APUNTALADO',
+      'EN REPARACION',
+      'REPARADO'
+    ];
+
+    function getTodayISO() {
+      const now = new Date();
+      const offset = now.getTimezoneOffset() * 60000;
+      return new Date(now.getTime() - offset).toISOString().split('T')[0];
+    }
+
+    function generateId(prefix = 'id') {
+      return `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    }
+
+    function escapeHTML(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function isValidUrl(url) {
+      if (!url || url.trim() === '') return true;
+      try {
+        const parsed = new URL(url.trim());
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function getInitials(name) {
+      if (!name) return 'US';
+      const parts = name.trim().split(/\s+/);
+      if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+
+    function statusToCssClass(status) {
+      return 'status-' + status.replace(/\s+/g, '_');
+    }
+
+    function actStatusToCssClass(status) {
+      return 'act-' + status.replace(/\s+/g, '_');
+    }
+
+    function infStatusToCssClass(status) {
+      return 'inf-' + status.replace(/\s+/g, '_');
+    }
+
+    function computeDaysDiff(startDateStr, endDateStr) {
+      if (!startDateStr || !endDateStr) return '';
+      const start = new Date(startDateStr + 'T00:00:00');
+      const end = new Date(endDateStr + 'T00:00:00');
+      const diffMs = end - start;
+      if (isNaN(diffMs)) return '';
+      const days = Math.round(diffMs / (1000 * 60 * 60 * 24));
+      if (days < 0) return '0 días';
+      return days === 1 ? '1 día' : `${days} días`;
+    }
+
+    /**
+     * ========================================================================
+     * 2. CAPA DE PERSISTENCIA RELACIONAL (SUPABASE CLOUD + LOCAL FALLBACK)
+     * ========================================================================
+     */
+    const Store = {
+      cache: {
+        usuarios: [],
+        registros: [],
+        actividades: [],
+        informes: []
+      },
+      cloudConnected: false,
+      lastConnectionError: null,
+
+      async init() {
+        if (supabaseClient) {
+          try {
+            const [resUsers, resObras, resActs, resInfs] = await Promise.all([
+              supabaseClient.from('app_obras_usuarios').select('*').order('fecha_registro', { ascending: true }),
+              supabaseClient.from('app_obras_registros').select('*').order('fecha_creacion', { ascending: false }),
+              supabaseClient.from('app_obras_actividades').select('*').order('fecha_inicio', { ascending: true }),
+              supabaseClient.from('app_obras_informes').select('*').order('edificio', { ascending: true })
+            ]);
+
+            if (resUsers.error) throw resUsers.error;
+            if (resObras.error) throw resObras.error;
+            if (resActs.error) throw resActs.error;
+            if (resInfs.error) throw resInfs.error;
+
+            this.cache.usuarios = resUsers.data || [];
+            this.cache.registros = resObras.data || [];
+            this.cache.actividades = resActs.data || [];
+            this.cache.informes = resInfs.data || [];
+            this.cloudConnected = true;
+            this.lastConnectionError = null;
+          } catch (err) {
+            console.error('Error conectando con Supabase:', err);
+            this.cloudConnected = false;
+            this.lastConnectionError = err.message || 'Error de red o permisos RLS en Supabase';
+            this.initLocalFallback();
+            UI.toast(
+              'Error de Conexión Supabase',
+              `No se pudo leer la nube (${this.lastConnectionError}). Revisa las políticas RLS.`,
+              'error'
+            );
+          }
+        } else {
+          this.cloudConnected = false;
+          this.initLocalFallback();
+        }
+
+        this.updateConnectionBadge();
+      },
+
+      initLocalFallback() {
+        const today = getTodayISO();
+
+        if (!localStorage.getItem(STORAGE_KEYS.USUARIOS)) {
+          const seedUsers = [
+            {
+              id: 'usr_super_001',
+              nombre: 'Administrador Principal',
+              cedula: '00000000',
+              correo: 'rojas.documentos@gmail.com',
+              password: '123456',
+              fecha_registro: today,
+              rol: 'SUPER',
+              autorizado: true
+            }
+          ];
+          localStorage.setItem(STORAGE_KEYS.USUARIOS, JSON.stringify(seedUsers));
+        }
+
+        if (!localStorage.getItem(STORAGE_KEYS.REGISTROS)) {
+          localStorage.setItem(STORAGE_KEYS.REGISTROS, JSON.stringify([]));
+        }
+        if (!localStorage.getItem(STORAGE_KEYS.INFORMES)) {
+          localStorage.setItem(STORAGE_KEYS.INFORMES, JSON.stringify([]));
+        }
+        if (!localStorage.getItem(STORAGE_KEYS.ACTIVIDADES)) {
+          localStorage.setItem(STORAGE_KEYS.ACTIVIDADES, JSON.stringify([]));
+        }
+
+        this.cache.usuarios = JSON.parse(localStorage.getItem(STORAGE_KEYS.USUARIOS) || '[]');
+        this.cache.registros = JSON.parse(localStorage.getItem(STORAGE_KEYS.REGISTROS) || '[]');
+        this.cache.actividades = JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVIDADES) || '[]');
+        this.cache.informes = JSON.parse(localStorage.getItem(STORAGE_KEYS.INFORMES) || '[]');
+      },
+
+      updateConnectionBadge() {
+        const badge = document.getElementById('db-connection-badge');
+        if (!badge) return;
+        if (this.cloudConnected) {
+          badge.innerHTML = '<span style="color:#16A34A; font-weight:600;">● Nube Supabase Activa</span>';
+        } else {
+          badge.innerHTML = '<span style="color:#D97706; font-weight:600;">● Modo Local (Sin Nube)</span>';
+        }
+      },
+
+      /* --- Usuarios (Tabla 1) --- */
+      getUsers() {
+        return this.cache.usuarios;
+      },
+
+      async createUser(newUser) {
+        if (this.cloudConnected) {
+          const { data, error } = await supabaseClient
+            .from('app_obras_usuarios')
+            .insert([newUser])
+            .select()
+            .single();
+          if (error) throw error;
+          this.cache.usuarios.push(data);
+          return data;
+        } else {
+          this.cache.usuarios.push(newUser);
+          localStorage.setItem(STORAGE_KEYS.USUARIOS, JSON.stringify(this.cache.usuarios));
+          return newUser;
+        }
+      },
+
+      async updateUser(id, updates) {
+        if (this.cloudConnected) {
+          const { data, error } = await supabaseClient
+            .from('app_obras_usuarios')
+            .update(updates)
+            .eq('id', id)
+            .select()
+            .single();
+          if (error) throw error;
+          const idx = this.cache.usuarios.findIndex(u => u.id === id);
+          if (idx !== -1) this.cache.usuarios[idx] = data;
+          return data;
+        } else {
+          const idx = this.cache.usuarios.findIndex(u => u.id === id);
+          if (idx !== -1) {
+            this.cache.usuarios[idx] = { ...this.cache.usuarios[idx], ...updates };
+            localStorage.setItem(STORAGE_KEYS.USUARIOS, JSON.stringify(this.cache.usuarios));
+          }
+          return this.cache.usuarios[idx];
+        }
+      },
+
+      async deleteUser(id) {
+        if (this.cloudConnected) {
+          const { error } = await supabaseClient.from('app_obras_usuarios').delete().eq('id', id);
+          if (error) throw error;
+        }
+        this.cache.usuarios = this.cache.usuarios.filter(u => u.id !== id);
+        if (!this.cloudConnected) {
+          localStorage.setItem(STORAGE_KEYS.USUARIOS, JSON.stringify(this.cache.usuarios));
+        }
+      },
+
+      /* --- Obras (Tabla 2) + Sincronización con Tabla 3 y Tabla 4 --- */
+      getObras() {
+        return this.cache.registros;
+      },
+
+      async createObra(newObra) {
+        const linkedInforme = {
+          id: generateId('inf'),
+          obra_id: newObra.id,
+          edificio: newObra.edificio,
+          informe_cierre: 'PENDIENTE',
+          resumen_ejecutivo: 'PENDIENTE',
+          observaciones: ''
+        };
+
+        if (this.cloudConnected) {
+          const { data: createdObra, error: errObra } = await supabaseClient
+            .from('app_obras_registros')
+            .insert([newObra])
+            .select()
+            .single();
+          if (errObra) throw errObra;
+
+          const { data: createdInf, error: errInf } = await supabaseClient
+            .from('app_obras_informes')
+            .insert([linkedInforme])
+            .select()
+            .single();
+          if (errInf) throw errInf;
+
+          this.cache.registros.unshift(createdObra);
+          this.cache.informes.unshift(createdInf);
+          return createdObra;
+        } else {
+          this.cache.registros.unshift(newObra);
+          this.cache.informes.unshift(linkedInforme);
+          localStorage.setItem(STORAGE_KEYS.REGISTROS, JSON.stringify(this.cache.registros));
+          localStorage.setItem(STORAGE_KEYS.INFORMES, JSON.stringify(this.cache.informes));
+          return newObra;
+        }
+      },
+
+      async updateObra(id, updates) {
+        const existing = this.cache.registros.find(o => o.id === id);
+        if (!existing) return null;
+        const nameChanged = updates.edificio && existing.edificio !== updates.edificio;
+
+        if (this.cloudConnected) {
+          const { data: updatedObra, error } = await supabaseClient
+            .from('app_obras_registros')
+            .update(updates)
+            .eq('id', id)
+            .select()
+            .single();
+          if (error) throw error;
+
+          const idx = this.cache.registros.findIndex(o => o.id === id);
+          if (idx !== -1) this.cache.registros[idx] = updatedObra;
+
+          if (nameChanged) {
+            await Promise.all([
+              supabaseClient.from('app_obras_actividades').update({ edificio: updates.edificio }).eq('obra_id', id),
+              supabaseClient.from('app_obras_informes').update({ edificio: updates.edificio }).eq('obra_id', id)
+            ]);
+            this.cache.actividades.forEach(a => {
+              if (a.obra_id === id) a.edificio = updates.edificio;
+            });
+            this.cache.informes.forEach(inf => {
+              if (inf.obra_id === id) inf.edificio = updates.edificio;
+            });
+          }
+          return updatedObra;
+        } else {
+          const idx = this.cache.registros.findIndex(o => o.id === id);
+          this.cache.registros[idx] = { ...existing, ...updates };
+          localStorage.setItem(STORAGE_KEYS.REGISTROS, JSON.stringify(this.cache.registros));
+
+          if (nameChanged) {
+            this.cache.actividades.forEach(a => {
+              if (a.obra_id === id) a.edificio = updates.edificio;
+            });
+            this.cache.informes.forEach(inf => {
+              if (inf.obra_id === id) inf.edificio = updates.edificio;
+            });
+            localStorage.setItem(STORAGE_KEYS.ACTIVIDADES, JSON.stringify(this.cache.actividades));
+            localStorage.setItem(STORAGE_KEYS.INFORMES, JSON.stringify(this.cache.informes));
+          }
+          return this.cache.registros[idx];
+        }
+      },
+
+      async deleteObra(id) {
+        if (this.cloudConnected) {
+          const { error } = await supabaseClient.from('app_obras_registros').delete().eq('id', id);
+          if (error) throw error;
+        }
+
+        this.cache.registros = this.cache.registros.filter(o => o.id !== id);
+        this.cache.informes = this.cache.informes.filter(inf => inf.obra_id !== id);
+        this.cache.actividades = this.cache.actividades.filter(act => act.obra_id !== id);
+
+        if (!this.cloudConnected) {
+          localStorage.setItem(STORAGE_KEYS.REGISTROS, JSON.stringify(this.cache.registros));
+          localStorage.setItem(STORAGE_KEYS.INFORMES, JSON.stringify(this.cache.informes));
+          localStorage.setItem(STORAGE_KEYS.ACTIVIDADES, JSON.stringify(this.cache.actividades));
+        }
+      },
+
+      /* --- Actividades (Tabla 3) --- */
+      getActividades() {
+        return this.cache.actividades;
+      },
+
+      async createActividad(newAct) {
+        if (this.cloudConnected) {
+          const { data, error } = await supabaseClient
+            .from('app_obras_actividades')
+            .insert([newAct])
+            .select()
+            .single();
+          if (error) throw error;
+          this.cache.actividades.unshift(data);
+          return data;
+        } else {
+          this.cache.actividades.unshift(newAct);
+          localStorage.setItem(STORAGE_KEYS.ACTIVIDADES, JSON.stringify(this.cache.actividades));
+          return newAct;
+        }
+      },
+
+      async updateActividad(id, updates) {
+        if (this.cloudConnected) {
+          const { data, error } = await supabaseClient
+            .from('app_obras_actividades')
+            .update(updates)
+            .eq('id', id)
+            .select()
+            .single();
+          if (error) throw error;
+          const idx = this.cache.actividades.findIndex(a => a.id === id);
+          if (idx !== -1) this.cache.actividades[idx] = data;
+          return data;
+        } else {
+          const idx = this.cache.actividades.findIndex(a => a.id === id);
+          if (idx !== -1) {
+            this.cache.actividades[idx] = { ...this.cache.actividades[idx], ...updates };
+            localStorage.setItem(STORAGE_KEYS.ACTIVIDADES, JSON.stringify(this.cache.actividades));
+          }
+          return this.cache.actividades[idx];
+        }
+      },
+
+      async deleteActividad(id) {
+        if (this.cloudConnected) {
+          const { error } = await supabaseClient.from('app_obras_actividades').delete().eq('id', id);
+          if (error) throw error;
+        }
+        this.cache.actividades = this.cache.actividades.filter(a => a.id !== id);
+        if (!this.cloudConnected) {
+          localStorage.setItem(STORAGE_KEYS.ACTIVIDADES, JSON.stringify(this.cache.actividades));
+        }
+      },
+
+      /* --- Informes (Tabla 4) --- */
+      getInformes() {
+        return this.cache.informes;
+      },
+
+      async updateInforme(id, updates) {
+        if (this.cloudConnected) {
+          const { data, error } = await supabaseClient
+            .from('app_obras_informes')
+            .update(updates)
+            .eq('id', id)
+            .select()
+            .single();
+          if (error) throw error;
+          const idx = this.cache.informes.findIndex(i => i.id === id);
+          if (idx !== -1) this.cache.informes[idx] = data;
+          return data;
+        } else {
+          const idx = this.cache.informes.findIndex(i => i.id === id);
+          if (idx !== -1) {
+            this.cache.informes[idx] = { ...this.cache.informes[idx], ...updates };
+            localStorage.setItem(STORAGE_KEYS.INFORMES, JSON.stringify(this.cache.informes));
+          }
+          return this.cache.informes[idx];
+        }
+      },
+
+      /* --- Gestión de Sesión --- */
+      getSessionUser() {
+        try {
+          const sessionId = SafeSession.get(STORAGE_KEYS.SESSION);
+          if (!sessionId) return null;
+          const users = this.getUsers();
+          const current = users.find(u => u.id === sessionId);
+          if (!current || current.autorizado !== true) {
+            SafeSession.remove(STORAGE_KEYS.SESSION);
+            return null;
+          }
+          return current;
+        } catch (e) {
+          return null;
+        }
+      },
+
+      setSessionUser(userId) {
+        SafeSession.set(STORAGE_KEYS.SESSION, userId);
+      },
+
+      clearSession() {
+        SafeSession.remove(STORAGE_KEYS.SESSION);
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 3. UTILIDADES DE INTERFAZ (TOASTS, MODALES, SIDEBAR)
+     * ========================================================================
+     */
+    const UI = {
+      toast(title, message = '', type = 'info') {
+        const container = document.getElementById('toast-container');
+        const iconMap = {
+          success: 'check-circle-2',
+          error: 'alert-circle',
+          warning: 'alert-triangle',
+          info: 'info'
+        };
+
+        const toastEl = document.createElement('div');
+        toastEl.className = `toast toast-${type}`;
+        toastEl.innerHTML = `
+          <div class="toast-icon">
+            <i data-lucide="${iconMap[type] || 'info'}" width="18" height="18"></i>
+          </div>
+          <div class="toast-body">
+            <div class="toast-title">${escapeHTML(title)}</div>
+            ${message ? `<div class="toast-message">${escapeHTML(message)}</div>` : ''}
+          </div>
+        `;
+
+        container.appendChild(toastEl);
+        if (window.lucide) lucide.createIcons();
+
+        setTimeout(() => {
+          toastEl.style.animation = 'fadeOutRight 0.25s ease forwards';
+          setTimeout(() => toastEl.remove(), 260);
+        }, 3800);
+      },
+
+      openModal(modalId) {
+        const modal = document.getElementById(modalId);
+        if (modal) {
+          modal.classList.remove('hidden');
+          if (window.lucide) lucide.createIcons();
+        }
+      },
+
+      closeModal(modalId) {
+        const modal = document.getElementById(modalId);
+        if (modal) modal.classList.add('hidden');
+      },
+
+      confirm({ title, message, confirmText = 'Eliminar', onConfirm }) {
+        document.getElementById('confirm-title').textContent = title;
+        document.getElementById('confirm-message').textContent = message;
+        const acceptBtn = document.getElementById('confirm-accept-btn');
+        acceptBtn.textContent = confirmText;
+
+        const newBtn = acceptBtn.cloneNode(true);
+        acceptBtn.parentNode.replaceChild(newBtn, acceptBtn);
+
+        newBtn.addEventListener('click', async () => {
+          this.closeModal('modal-confirm');
+          if (typeof onConfirm === 'function') await onConfirm();
+        });
+
+        this.openModal('modal-confirm');
+      },
+
+      toggleSidebar() {
+        const sidebar = document.getElementById('app-sidebar');
+        sidebar.classList.toggle('open');
+      },
+
+      closeSidebarOnMobile() {
+        const sidebar = document.getElementById('app-sidebar');
+        if (window.innerWidth <= 960) {
+          sidebar.classList.remove('open');
+        }
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 4. CONTROLADOR DE AUTENTICACIÓN (VISTA 1)
+     * ========================================================================
+     */
+    const AuthController = {
+      switchAuthTab(tab) {
+        const btnLogin = document.getElementById('tab-btn-login');
+        const btnReg = document.getElementById('tab-btn-register');
+        const formLogin = document.getElementById('form-login');
+        const formReg = document.getElementById('form-register');
+        const feedback = document.getElementById('auth-feedback');
+
+        feedback.classList.add('hidden');
+        feedback.innerHTML = '';
+
+        if (tab === 'login') {
+          btnLogin.classList.add('active');
+          btnReg.classList.remove('active');
+          formLogin.classList.remove('hidden');
+          formReg.classList.add('hidden');
+        } else {
+          btnReg.classList.add('active');
+          btnLogin.classList.remove('active');
+          formReg.classList.remove('hidden');
+          formLogin.classList.add('hidden');
+        }
+      },
+
+      showAuthFeedback(message, type = 'warning') {
+        const feedback = document.getElementById('auth-feedback');
+        const iconMap = {
+          warning: 'shield-alert',
+          error: 'x-circle',
+          success: 'check-circle-2'
+        };
+        feedback.className = `auth-alert ${type}`;
+        feedback.innerHTML = `
+          <i data-lucide="${iconMap[type]}" width="18" height="18" style="flex-shrink:0; margin-top:1px;"></i>
+          <span>${escapeHTML(message)}</span>
+        `;
+        feedback.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+      },
+
+      async handleLogin(event) {
+        event.preventDefault();
+        const email = document.getElementById('login-email').value.trim().toLowerCase();
+        const password = document.getElementById('login-password').value;
+        const submitBtn = document.getElementById('btn-login-submit');
+
+        submitBtn.disabled = true;
+        try {
+          // Si la nube está configurada pero no se había cargado aún, reintentar sincronización
+          if (supabaseClient && !Store.cloudConnected) {
+            await Store.init();
+          }
+
+          let user = null;
+
+          // Consulta directa en tiempo real a Supabase si está conectado
+          if (Store.cloudConnected && supabaseClient) {
+            const { data, error } = await supabaseClient
+              .from('app_obras_usuarios')
+              .select('*')
+              .ilike('correo', email)
+              .eq('password', password)
+              .maybeSingle();
+
+            if (error) {
+              throw new Error(`Error consultando Supabase: ${error.message}`);
+            }
+            user = data;
+          } else {
+            const users = Store.getUsers();
+            user = users.find(
+              u => u.correo.trim().toLowerCase() === email && u.password === password
+            );
+          }
+
+          if (!user) {
+            const extraHint = !Store.cloudConnected && Store.lastConnectionError
+              ? ` (Aviso: Sin conexión a Supabase - ${Store.lastConnectionError})`
+              : '';
+            this.showAuthFeedback('Credenciales incorrectas. Verifique su correo y contraseña.' + extraHint, 'error');
+            return;
+          }
+
+          if (user.autorizado !== true) {
+            this.showAuthFeedback('Su cuenta está pendiente de autorización por un administrador', 'warning');
+            return;
+          }
+
+          // Asegurar que el usuario exista en la caché local
+          if (!Store.cache.usuarios.some(u => u.id === user.id)) {
+            Store.cache.usuarios.push(user);
+          }
+
+          Store.setSessionUser(user.id);
+          document.getElementById('form-login').reset();
+          UI.toast('Bienvenido', `Sesión iniciada como ${user.nombre}`, 'success');
+          App.render();
+        } catch (err) {
+          this.showAuthFeedback(err.message || 'Ocurrió un error al intentar iniciar sesión.', 'error');
+        } finally {
+          submitBtn.disabled = false;
+        }
+      },
+
+      async handleRegister(event) {
+        event.preventDefault();
+        const nombre = document.getElementById('reg-nombre').value.trim();
+        const cedula = document.getElementById('reg-cedula').value.trim();
+        const correo = document.getElementById('reg-email').value.trim().toLowerCase();
+        const password = document.getElementById('reg-password').value;
+        const submitBtn = document.getElementById('btn-register-submit');
+
+        submitBtn.disabled = true;
+        try {
+          const users = Store.getUsers();
+          const exists = users.some(u => u.correo.trim().toLowerCase() === correo);
+          if (exists) {
+            this.showAuthFeedback('Este correo electrónico ya se encuentra registrado en el sistema.', 'error');
+            return;
+          }
+
+          const newUser = {
+            id: generateId('usr'),
+            nombre,
+            cedula,
+            correo,
+            password,
+            fecha_registro: getTodayISO(),
+            rol: 'USUARIO',
+            autorizado: false
+          };
+
+          await Store.createUser(newUser);
+          document.getElementById('form-register').reset();
+          this.switchAuthTab('login');
+          this.showAuthFeedback(
+            'Registro exitoso. Su cuenta ha sido creada y debe esperar aprobación de un administrador para ingresar.',
+            'success'
+          );
+          UI.toast('Solicitud Enviada', 'Cuenta creada en estado pendiente de autorización.', 'info');
+        } catch (err) {
+          this.showAuthFeedback(`Error al registrar cuenta: ${err.message}`, 'error');
+        } finally {
+          submitBtn.disabled = false;
+        }
+      },
+
+      logout() {
+        Store.clearSession();
+        UI.toast('Sesión Cerrada', 'Has salido del sistema de forma segura.', 'info');
+        App.render();
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 5. CONTROLADOR DEL DASHBOARD Y MATRIZ DE PERMISOS (RBAC)
+     * ========================================================================
+     */
+    const DashboardController = {
+      currentTab: 'tabla',
+
+      getAllowedTabs(role) {
+        const matrix = {
+          SUPER: ['obras', 'tabla', 'proceso', 'actividades', 'informe', 'usuarios'],
+          ADMIN: ['obras', 'tabla', 'proceso', 'actividades', 'informe', 'usuarios'],
+          USUARIO: ['obras', 'tabla', 'proceso', 'actividades'],
+          LECTOR: ['tabla', 'proceso']
+        };
+        return matrix[role] || ['tabla'];
+      },
+
+      setupRBAC(user) {
+        document.getElementById('sidebar-user-name').textContent = user.nombre;
+        document.getElementById('sidebar-user-email').textContent = user.correo;
+        document.getElementById('sidebar-user-avatar').textContent = getInitials(user.nombre);
+
+        const roleBadge = document.getElementById('sidebar-user-role-badge');
+        roleBadge.textContent = user.rol;
+        roleBadge.className = `badge role-${user.rol}`;
+
+        const allowed = this.getAllowedTabs(user.rol);
+
+        const navMap = {
+          obras: document.getElementById('nav-obras'),
+          tabla: document.getElementById('nav-tabla'),
+          proceso: document.getElementById('nav-proceso'),
+          actividades: document.getElementById('nav-actividades'),
+          informe: document.getElementById('nav-informe'),
+          usuarios: document.getElementById('nav-usuarios')
+        };
+
+        Object.entries(navMap).forEach(([tabKey, btnEl]) => {
+          if (allowed.includes(tabKey)) {
+            btnEl.classList.remove('hidden');
+          } else {
+            btnEl.classList.add('hidden');
+          }
+        });
+
+        const btnQuickNewObra = document.getElementById('btn-quick-new-obra');
+        const thAcciones = document.getElementById('th-obras-acciones');
+        const kanbanSub = document.getElementById('kanban-subtitle');
+
+        if (user.rol === 'LECTOR') {
+          btnQuickNewObra.classList.add('hidden');
+          thAcciones.classList.add('hidden');
+          kanbanSub.textContent = 'Modo lectura: visualice el estado de las obras y abra documentos adjuntos.';
+        } else {
+          btnQuickNewObra.classList.remove('hidden');
+          thAcciones.classList.remove('hidden');
+          kanbanSub.textContent = 'Arrastre y suelte las tarjetas entre columnas para actualizar el estatus en tiempo real.';
+        }
+
+        if (!allowed.includes(this.currentTab)) {
+          this.currentTab = allowed[0];
+        }
+
+        this.navigate(this.currentTab);
+      },
+
+      navigate(tabName) {
+        const user = Store.getSessionUser();
+        if (!user) return;
+
+        const allowed = this.getAllowedTabs(user.rol);
+        if (!allowed.includes(tabName)) {
+          UI.toast('Acceso Denegado', 'No tienes permisos para acceder a esta sección.', 'error');
+          return;
+        }
+
+        this.currentTab = tabName;
+
+        document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+        const activeNav = document.getElementById(`nav-${tabName}`);
+        if (activeNav) activeNav.classList.add('active');
+
+        document.querySelectorAll('.dashboard-section').forEach(sec => sec.classList.add('hidden'));
+        const activeSec = document.getElementById(`section-${tabName}`);
+        if (activeSec) activeSec.classList.remove('hidden');
+
+        if (tabName === 'tabla') {
+          ObrasController.populateCityFilter();
+          ObrasController.renderKPIs();
+          ObrasController.renderTable();
+        } else if (tabName === 'proceso') {
+          KanbanController.renderBoard();
+        } else if (tabName === 'actividades') {
+          ActividadesController.populateEdificioFilter();
+          ActividadesController.renderTable();
+        } else if (tabName === 'informe') {
+          InformesController.renderTable();
+        } else if (tabName === 'usuarios') {
+          UsersController.renderTable();
+        }
+
+        UI.closeSidebarOnMobile();
+        if (window.lucide) lucide.createIcons();
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 6. CONTROLADOR DE OBRAS (PESTAÑAS OBRAS Y TABLA - TABLA 2)
+     * ========================================================================
+     */
+    const ObrasController = {
+      async createObra(event) {
+        event.preventDefault();
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') {
+          UI.toast('Error de Permisos', 'No tienes permisos para registrar obras.', 'error');
+          return;
+        }
+
+        const edificio = document.getElementById('obra-edificio').value.trim();
+        const ciudad = document.getElementById('obra-ciudad').value.trim();
+        const direccion = document.getElementById('obra-direccion').value.trim();
+        const estatus = document.getElementById('obra-estatus').value;
+        const certificado_url = document.getElementById('obra-certificado').value.trim();
+        const informe_fase2_url = document.getElementById('obra-informe-fase2').value.trim();
+        const proyecto_apuntalamiento_url = document.getElementById('obra-proyecto-apuntalamiento').value.trim();
+        const proyecto_reparacion_url = document.getElementById('obra-proyecto-reparacion').value.trim();
+        const informe_cierre_url = document.getElementById('obra-informe').value.trim();
+        const ficha_ejecutiva_url = document.getElementById('obra-ficha').value.trim();
+
+        if (
+          !isValidUrl(certificado_url) ||
+          !isValidUrl(informe_fase2_url) ||
+          !isValidUrl(proyecto_apuntalamiento_url) ||
+          !isValidUrl(proyecto_reparacion_url) ||
+          !isValidUrl(informe_cierre_url) ||
+          !isValidUrl(ficha_ejecutiva_url)
+        ) {
+          UI.toast('URL Inválida', 'Verifique que los enlaces documentales comiencen con http:// o https://', 'error');
+          return;
+        }
+
+        const newObra = {
+          id: generateId('obr'),
+          fecha_creacion: getTodayISO(),
+          edificio,
+          direccion,
+          ciudad,
+          estatus,
+          certificado_url,
+          informe_fase2_url,
+          proyecto_apuntalamiento_url,
+          proyecto_reparacion_url,
+          informe_cierre_url,
+          ficha_ejecutiva_url
+        };
+
+        try {
+          await Store.createObra(newObra);
+          document.getElementById('form-new-obra').reset();
+          UI.toast('Obra e Informe Creados', `"${edificio}" registrado y vinculado automáticamente a Informes.`, 'success');
+          DashboardController.navigate('tabla');
+        } catch (err) {
+          UI.toast('Error al Guardar', err.message, 'error');
+        }
+      },
+
+      populateCityFilter() {
+        const select = document.getElementById('filter-ciudad');
+        const currentValue = select.value;
+        const obras = Store.getObras();
+        const cities = [...new Set(obras.map(o => o.ciudad.trim()).filter(Boolean))].sort();
+
+        select.innerHTML = '<option value="">Todas las Ciudades</option>' +
+          cities.map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join('');
+
+        if (cities.includes(currentValue)) {
+          select.value = currentValue;
+        }
+      },
+
+      resetFilters() {
+        document.getElementById('filter-search').value = '';
+        document.getElementById('filter-estatus').value = '';
+        document.getElementById('filter-ciudad').value = '';
+        this.renderTable();
+      },
+
+      renderKPIs() {
+        const obras = Store.getObras();
+        const total = obras.length;
+        const pendientes = obras.filter(o => o.estatus === 'PENDIENTE').length;
+        const enProceso = obras.filter(o => ['EN DEMOLICION', 'APUNTALADO', 'EN REPARACION'].includes(o.estatus)).length;
+        const culminadas = obras.filter(o => ['DEMOLIDO', 'REPARADO'].includes(o.estatus)).length;
+
+        document.getElementById('obras-kpi-container').innerHTML = `
+          <div class="kpi-card">
+            <div class="kpi-label">Total Obras</div>
+            <div class="kpi-value">${total}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Pendientes</div>
+            <div class="kpi-value">${pendientes}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">En Ejecución Activa</div>
+            <div class="kpi-value" style="color: var(--primary-700);">${enProceso}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Demolido / Reparado</div>
+            <div class="kpi-value" style="color: #15803D;">${culminadas}</div>
+          </div>
+        `;
+      },
+
+      renderDocButton(url, label, icon) {
+        if (!url || url.trim() === '') {
+          return `<span class="doc-empty" title="Sin ${label}">-</span>`;
+        }
+        return `
+          <a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer" class="doc-btn" title="Abrir ${label}">
+            <i data-lucide="${icon}" width="13" height="13"></i>
+            ${label}
+          </a>
+        `;
+      },
+
+      renderTable() {
+        const user = Store.getSessionUser();
+        if (!user) return;
+
+        const isLector = user.rol === 'LECTOR';
+        const search = document.getElementById('filter-search').value.trim().toLowerCase();
+        const statusFilter = document.getElementById('filter-estatus').value;
+        const cityFilter = document.getElementById('filter-ciudad').value;
+
+        const filtered = Store.getObras().filter(obra => {
+          const matchesSearch =
+            obra.edificio.toLowerCase().includes(search) ||
+            obra.direccion.toLowerCase().includes(search);
+          const matchesStatus = !statusFilter || obra.estatus === statusFilter;
+          const matchesCity = !cityFilter || obra.ciudad === cityFilter;
+          return matchesSearch && matchesStatus && matchesCity;
+        });
+
+        const tbody = document.getElementById('tbody-obras');
+
+        if (filtered.length === 0) {
+          tbody.innerHTML = `
+            <tr>
+              <td colspan="${isLector ? 5 : 6}">
+                <div class="empty-state">
+                  <i data-lucide="folder-open" width="32" height="32"></i>
+                  <p>No se encontraron obras que coincidan con los filtros aplicados.</p>
+                </div>
+              </td>
+            </tr>
+          `;
+          if (window.lucide) lucide.createIcons();
+          return;
+        }
+
+        tbody.innerHTML = filtered.map(obra => `
+          <tr>
+            <td style="white-space: nowrap; color: var(--text-secondary); font-size: 0.8rem;">
+              ${escapeHTML(obra.fecha_creacion)}
+            </td>
+            <td>
+              <div style="font-weight: 600; color: var(--text-primary);">${escapeHTML(obra.edificio)}</div>
+            </td>
+            <td>
+              <div style="font-weight: 500; font-size: 0.82rem;">${escapeHTML(obra.ciudad)}</div>
+              <div style="font-size: 0.76rem; color: var(--text-secondary);">${escapeHTML(obra.direccion)}</div>
+            </td>
+            <td>
+              <span class="badge ${statusToCssClass(obra.estatus)}">
+                <span class="badge-dot"></span>
+                ${escapeHTML(obra.estatus)}
+              </span>
+            </td>
+            <td>
+              <div class="doc-links-group">
+                ${this.renderDocButton(obra.certificado_url, 'Certificado', 'award')}
+                ${this.renderDocButton(obra.informe_fase2_url, 'Fase 2', 'file-check-2')}
+                ${this.renderDocButton(obra.proyecto_apuntalamiento_url, 'Apuntalamiento', 'hard-hat')}
+                ${this.renderDocButton(obra.proyecto_reparacion_url, 'Proy. Reparación', 'wrench')}
+                ${this.renderDocButton(obra.informe_cierre_url, 'Informe Cierre', 'file-text')}
+                ${this.renderDocButton(obra.ficha_ejecutiva_url, 'Ficha', 'clipboard-list')}
+              </div>
+            </td>
+            ${isLector ? '' : `
+              <td>
+                <div class="actions-cell">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="ObrasController.openEditModal('${obra.id}')" title="Editar obra">
+                    <i data-lucide="pencil" width="14" height="14"></i>
+                    Editar
+                  </button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="ObrasController.confirmDelete('${obra.id}')" title="Eliminar obra">
+                    <i data-lucide="trash-2" width="14" height="14"></i>
+                  </button>
+                </div>
+              </td>
+            `}
+          </tr>
+        `).join('');
+
+        if (window.lucide) lucide.createIcons();
+      },
+
+      openEditModal(obraId) {
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') {
+          UI.toast('Acceso Restringido', 'El rol LECTOR no puede editar registros.', 'error');
+          return;
+        }
+
+        const obra = Store.getObras().find(o => o.id === obraId);
+        if (!obra) return;
+
+        document.getElementById('edit-obra-id').value = obra.id;
+        document.getElementById('edit-obra-edificio').value = obra.edificio;
+        document.getElementById('edit-obra-ciudad').value = obra.ciudad;
+        document.getElementById('edit-obra-direccion').value = obra.direccion;
+        document.getElementById('edit-obra-estatus').value = obra.estatus;
+        document.getElementById('edit-obra-certificado').value = obra.certificado_url || '';
+        document.getElementById('edit-obra-informe-fase2').value = obra.informe_fase2_url || '';
+        document.getElementById('edit-obra-proyecto-apuntalamiento').value = obra.proyecto_apuntalamiento_url || '';
+        document.getElementById('edit-obra-proyecto-reparacion').value = obra.proyecto_reparacion_url || '';
+        document.getElementById('edit-obra-informe').value = obra.informe_cierre_url || '';
+        document.getElementById('edit-obra-ficha').value = obra.ficha_ejecutiva_url || '';
+
+        UI.openModal('modal-edit-obra');
+      },
+
+      async saveEditedObra(event) {
+        event.preventDefault();
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') return;
+
+        const id = document.getElementById('edit-obra-id').value;
+        const edificio = document.getElementById('edit-obra-edificio').value.trim();
+        const ciudad = document.getElementById('edit-obra-ciudad').value.trim();
+        const direccion = document.getElementById('edit-obra-direccion').value.trim();
+        const estatus = document.getElementById('edit-obra-estatus').value;
+        const certificado_url = document.getElementById('edit-obra-certificado').value.trim();
+        const informe_fase2_url = document.getElementById('edit-obra-informe-fase2').value.trim();
+        const proyecto_apuntalamiento_url = document.getElementById('edit-obra-proyecto-apuntalamiento').value.trim();
+        const proyecto_reparacion_url = document.getElementById('edit-obra-proyecto-reparacion').value.trim();
+        const informe_cierre_url = document.getElementById('edit-obra-informe').value.trim();
+        const ficha_ejecutiva_url = document.getElementById('edit-obra-ficha').value.trim();
+
+        if (
+          !isValidUrl(certificado_url) ||
+          !isValidUrl(informe_fase2_url) ||
+          !isValidUrl(proyecto_apuntalamiento_url) ||
+          !isValidUrl(proyecto_reparacion_url) ||
+          !isValidUrl(informe_cierre_url) ||
+          !isValidUrl(ficha_ejecutiva_url)
+        ) {
+          UI.toast('URL Inválida', 'Ingrese enlaces válidos (http:// o https://).', 'error');
+          return;
+        }
+
+        try {
+          await Store.updateObra(id, {
+            edificio,
+            ciudad,
+            direccion,
+            estatus,
+            certificado_url,
+            informe_fase2_url,
+            proyecto_apuntalamiento_url,
+            proyecto_reparacion_url,
+            informe_cierre_url,
+            ficha_ejecutiva_url
+          });
+
+          UI.closeModal('modal-edit-obra');
+          UI.toast('Obra Actualizada', `Los cambios en "${edificio}" fueron sincronizados.`, 'success');
+
+          this.populateCityFilter();
+          this.renderKPIs();
+          this.renderTable();
+          if (DashboardController.currentTab === 'proceso') {
+            KanbanController.renderBoard();
+          }
+        } catch (err) {
+          UI.toast('Error al Actualizar', err.message, 'error');
+        }
+      },
+
+      confirmDelete(obraId) {
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') return;
+
+        const obra = Store.getObras().find(o => o.id === obraId);
+        if (!obra) return;
+
+        UI.confirm({
+          title: 'Eliminar Obra y Registros Vinculados',
+          message: `¿Estás seguro de eliminar "${obra.edificio}"? Esta acción eliminará en cascada su registro en Informes y todas sus Actividades asociadas.`,
+          confirmText: 'Eliminar Todo',
+          onConfirm: async () => {
+            try {
+              await Store.deleteObra(obraId);
+              this.populateCityFilter();
+              this.renderKPIs();
+              this.renderTable();
+              UI.toast('Obra Eliminada', `"${obra.edificio}" y sus registros vinculados fueron eliminados.`, 'warning');
+            } catch (err) {
+              UI.toast('Error al Eliminar', err.message, 'error');
+            }
+          }
+        });
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 7. CONTROLADOR KANBAN DRAG & DROP (PESTAÑA PROCESO)
+     * ========================================================================
+     */
+    const KanbanController = {
+      draggedObraId: null,
+
+      renderBoard() {
+        const user = Store.getSessionUser();
+        if (!user) return;
+
+        const canEdit = user.rol !== 'LECTOR';
+        const obras = Store.getObras();
+        const board = document.getElementById('kanban-board');
+
+        board.innerHTML = OBRA_STATUSES.map(status => {
+          const items = obras.filter(o => o.estatus === status);
+          return `
+            <div class="kanban-column"
+                 data-status="${status}"
+                 ondragover="KanbanController.handleDragOver(event)"
+                 ondragleave="KanbanController.handleDragLeave(event)"
+                 ondrop="KanbanController.handleDrop(event, '${status}')">
+              <div class="kanban-col-header">
+                <span class="badge ${statusToCssClass(status)}">
+                  <span class="badge-dot"></span>
+                  ${status}
+                </span>
+                <span class="kanban-col-count">${items.length}</span>
+              </div>
+              <div class="kanban-cards">
+                ${items.length === 0 ? `
+                  <div style="text-align:center; padding: 1.5rem 0.5rem; font-size: 0.78rem; color: var(--text-muted);">
+                    Sin obras en esta etapa
+                  </div>
+                ` : items.map(obra => this.renderCard(obra, canEdit)).join('')}
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        if (window.lucide) lucide.createIcons();
+      },
+
+      renderCard(obra, canEdit) {
+        const hasDocs =
+          obra.certificado_url ||
+          obra.informe_fase2_url ||
+          obra.proyecto_apuntalamiento_url ||
+          obra.proyecto_reparacion_url ||
+          obra.informe_cierre_url ||
+          obra.ficha_ejecutiva_url;
+
+        return `
+          <article class="kanban-card"
+                   draggable="${canEdit ? 'true' : 'false'}"
+                   ondragstart="KanbanController.handleDragStart(event, '${obra.id}')"
+                   ondragend="KanbanController.handleDragEnd(event)">
+            <div class="kanban-card-top">
+              <div class="kanban-card-title">${escapeHTML(obra.edificio)}</div>
+              ${canEdit ? `
+                <button type="button" class="btn btn-ghost btn-icon" style="padding: 2px;"
+                        onclick="ObrasController.openEditModal('${obra.id}')" title="Editar obra">
+                  <i data-lucide="pencil" width="14" height="14"></i>
+                </button>
+              ` : ''}
+            </div>
+
+            <div class="kanban-card-meta">
+              <div class="kanban-meta-row">
+                <i data-lucide="map-pin" width="13" height="13"></i>
+                <span>${escapeHTML(obra.ciudad)}</span>
+              </div>
+              <div class="kanban-meta-row">
+                <i data-lucide="calendar" width="13" height="13"></i>
+                <span>${escapeHTML(obra.fecha_creacion)}</span>
+              </div>
+            </div>
+
+            ${hasDocs ? `
+              <div class="kanban-card-docs">
+                ${obra.certificado_url ? `
+                  <a href="${escapeHTML(obra.certificado_url)}" target="_blank" rel="noopener noreferrer" class="kanban-doc-pill">
+                    <i data-lucide="award" width="11" height="11"></i> Cert.
+                  </a>` : ''}
+                ${obra.informe_fase2_url ? `
+                  <a href="${escapeHTML(obra.informe_fase2_url)}" target="_blank" rel="noopener noreferrer" class="kanban-doc-pill">
+                    <i data-lucide="file-check-2" width="11" height="11"></i> Fase 2
+                  </a>` : ''}
+                ${obra.proyecto_apuntalamiento_url ? `
+                  <a href="${escapeHTML(obra.proyecto_apuntalamiento_url)}" target="_blank" rel="noopener noreferrer" class="kanban-doc-pill">
+                    <i data-lucide="hard-hat" width="11" height="11"></i> Apunt.
+                  </a>` : ''}
+                ${obra.proyecto_reparacion_url ? `
+                  <a href="${escapeHTML(obra.proyecto_reparacion_url)}" target="_blank" rel="noopener noreferrer" class="kanban-doc-pill">
+                    <i data-lucide="wrench" width="11" height="11"></i> Repar.
+                  </a>` : ''}
+                ${obra.informe_cierre_url ? `
+                  <a href="${escapeHTML(obra.informe_cierre_url)}" target="_blank" rel="noopener noreferrer" class="kanban-doc-pill">
+                    <i data-lucide="file-text" width="11" height="11"></i> Cierre
+                  </a>` : ''}
+                ${obra.ficha_ejecutiva_url ? `
+                  <a href="${escapeHTML(obra.ficha_ejecutiva_url)}" target="_blank" rel="noopener noreferrer" class="kanban-doc-pill">
+                    <i data-lucide="clipboard-list" width="11" height="11"></i> Ficha
+                  </a>` : ''}
+              </div>
+            ` : ''}
+          </article>
+        `;
+      },
+
+      handleDragStart(event, obraId) {
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') {
+          event.preventDefault();
+          return;
+        }
+        this.draggedObraId = obraId;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', obraId);
+        event.currentTarget.classList.add('dragging');
+      },
+
+      handleDragEnd(event) {
+        event.currentTarget.classList.remove('dragging');
+        document.querySelectorAll('.kanban-column').forEach(col => col.classList.remove('drag-over'));
+      },
+
+      handleDragOver(event) {
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        event.currentTarget.classList.add('drag-over');
+      },
+
+      handleDragLeave(event) {
+        event.currentTarget.classList.remove('drag-over');
+      },
+
+      async handleDrop(event, targetStatus) {
+        event.preventDefault();
+        event.currentTarget.classList.remove('drag-over');
+
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') {
+          UI.toast('Acceso Restringido', 'No tienes permisos para cambiar el estatus.', 'error');
+          return;
+        }
+
+        const obraId = event.dataTransfer.getData('text/plain') || this.draggedObraId;
+        if (!obraId) return;
+
+        const obra = Store.getObras().find(o => o.id === obraId);
+        if (!obra || obra.estatus === targetStatus) return;
+
+        try {
+          await Store.updateObra(obraId, { estatus: targetStatus });
+          this.renderBoard();
+          UI.toast('Estatus Actualizado', `"${obra.edificio}" pasó a ${targetStatus}.`, 'success');
+        } catch (err) {
+          UI.toast('Error al Mover Tarjeta', err.message, 'error');
+        }
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 8. CONTROLADOR DE ACTIVIDADES (PESTAÑA ACTIVIDADES - TABLA 3)
+     * ========================================================================
+     */
+    const ActividadesController = {
+      populateEdificioFilter() {
+        const select = document.getElementById('filter-act-edificio');
+        const current = select.value;
+        const obras = Store.getObras();
+
+        select.innerHTML = '<option value="">Todos los Edificios</option>' +
+          obras.map(o => `<option value="${escapeHTML(o.id)}">${escapeHTML(o.edificio)}</option>`).join('');
+
+        if (obras.some(o => o.id === current)) {
+          select.value = current;
+        }
+      },
+
+      populateFormObraSelect(selectedObraId = '') {
+        const select = document.getElementById('act-form-obra-id');
+        const obras = Store.getObras();
+
+        if (obras.length === 0) {
+          select.innerHTML = '<option value="">-- Debe registrar una obra primero --</option>';
+          return false;
+        }
+
+        select.innerHTML = obras.map(o =>
+          `<option value="${escapeHTML(o.id)}" ${o.id === selectedObraId ? 'selected' : ''}>${escapeHTML(o.edificio)} (${escapeHTML(o.ciudad)})</option>`
+        ).join('');
+        return true;
+      },
+
+      calculateDuration() {
+        const start = document.getElementById('act-form-inicio').value;
+        const end = document.getElementById('act-form-fin').value;
+        if (start && end) {
+          document.getElementById('act-form-duracion').value = computeDaysDiff(start, end);
+        }
+      },
+
+      resetFilters() {
+        document.getElementById('filter-act-search').value = '';
+        document.getElementById('filter-act-edificio').value = '';
+        document.getElementById('filter-act-estatus').value = '';
+        this.renderTable();
+      },
+
+      renderTable() {
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') return;
+
+        const search = document.getElementById('filter-act-search').value.trim().toLowerCase();
+        const obraFilter = document.getElementById('filter-act-edificio').value;
+        const statusFilter = document.getElementById('filter-act-estatus').value;
+
+        const filtered = Store.getActividades().filter(act => {
+          const matchesSearch =
+            act.actividad.toLowerCase().includes(search) ||
+            act.descripcion.toLowerCase().includes(search) ||
+            act.responsable.toLowerCase().includes(search) ||
+            act.edificio.toLowerCase().includes(search);
+          const matchesObra = !obraFilter || act.obra_id === obraFilter;
+          const matchesStatus = !statusFilter || act.estatus === statusFilter;
+          return matchesSearch && matchesObra && matchesStatus;
+        });
+
+        const tbody = document.getElementById('tbody-actividades');
+
+        if (filtered.length === 0) {
+          tbody.innerHTML = `
+            <tr>
+              <td colspan="7">
+                <div class="empty-state">
+                  <i data-lucide="calendar-x" width="32" height="32"></i>
+                  <p>No hay actividades registradas para los filtros seleccionados.</p>
+                </div>
+              </td>
+            </tr>
+          `;
+          if (window.lucide) lucide.createIcons();
+          return;
+        }
+
+        tbody.innerHTML = filtered.map(act => `
+          <tr>
+            <td>
+              <div style="font-weight: 600; color: var(--primary-900);">${escapeHTML(act.edificio)}</div>
+            </td>
+            <td style="max-width: 280px;">
+              <div style="font-weight: 600; color: var(--text-primary);">${escapeHTML(act.actividad)}</div>
+              <div style="font-size: 0.77rem; color: var(--text-secondary); margin-top: 2px;">${escapeHTML(act.descripcion)}</div>
+            </td>
+            <td style="white-space: nowrap; font-size: 0.8rem;">
+              <div><strong>Inicio:</strong> ${escapeHTML(act.fecha_inicio)}</div>
+              <div style="color: var(--text-secondary);"><strong>Fin:</strong> ${escapeHTML(act.fecha_fin)}</div>
+            </td>
+            <td style="white-space: nowrap; font-weight: 600; font-size: 0.82rem;">
+              ${escapeHTML(act.duracion)}
+            </td>
+            <td>
+              <div style="font-size: 0.82rem; font-weight: 500;">${escapeHTML(act.responsable)}</div>
+            </td>
+            <td>
+              <span class="badge ${actStatusToCssClass(act.estatus)}">
+                <span class="badge-dot"></span>
+                ${escapeHTML(act.estatus)}
+              </span>
+            </td>
+            <td>
+              <div class="actions-cell">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="ActividadesController.openEditModal('${act.id}')" title="Editar actividad">
+                  <i data-lucide="pencil" width="14" height="14"></i>
+                  Editar
+                </button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="ActividadesController.confirmDelete('${act.id}')" title="Eliminar actividad">
+                  <i data-lucide="trash-2" width="14" height="14"></i>
+                </button>
+              </div>
+            </td>
+          </tr>
+        `).join('');
+
+        if (window.lucide) lucide.createIcons();
+      },
+
+      openCreateModal() {
+        const hasObras = this.populateFormObraSelect();
+        if (!hasObras) {
+          UI.toast('Sin Obras Disponibles', 'Debe crear al menos una obra antes de agregar actividades.', 'warning');
+          return;
+        }
+
+        document.getElementById('modal-act-title').textContent = 'Nueva Actividad de Obra';
+        document.getElementById('form-actividad').reset();
+        document.getElementById('act-form-id').value = '';
+        this.populateFormObraSelect();
+        document.getElementById('act-form-inicio').value = getTodayISO();
+
+        UI.openModal('modal-actividad');
+      },
+
+      openEditModal(actId) {
+        const act = Store.getActividades().find(a => a.id === actId);
+        if (!act) return;
+
+        document.getElementById('modal-act-title').textContent = 'Editar Actividad';
+        document.getElementById('act-form-id').value = act.id;
+        this.populateFormObraSelect(act.obra_id);
+        document.getElementById('act-form-actividad').value = act.actividad;
+        document.getElementById('act-form-responsable').value = act.responsable;
+        document.getElementById('act-form-descripcion').value = act.descripcion;
+        document.getElementById('act-form-inicio').value = act.fecha_inicio;
+        document.getElementById('act-form-fin').value = act.fecha_fin;
+        document.getElementById('act-form-duracion').value = act.duracion;
+        document.getElementById('act-form-estatus').value = act.estatus;
+
+        UI.openModal('modal-actividad');
+      },
+
+      async saveActividad(event) {
+        event.preventDefault();
+        const user = Store.getSessionUser();
+        if (!user || user.rol === 'LECTOR') return;
+
+        const id = document.getElementById('act-form-id').value;
+        const obra_id = document.getElementById('act-form-obra-id').value;
+        const selectedObra = Store.getObras().find(o => o.id === obra_id);
+
+        if (!selectedObra) {
+          UI.toast('Obra Requerida', 'Seleccione un edificio válido de la lista.', 'error');
+          return;
+        }
+
+        const actividad = document.getElementById('act-form-actividad').value.trim();
+        const responsable = document.getElementById('act-form-responsable').value.trim();
+        const descripcion = document.getElementById('act-form-descripcion').value.trim();
+        const fecha_inicio = document.getElementById('act-form-inicio').value;
+        const fecha_fin = document.getElementById('act-form-fin').value;
+        const duracion = document.getElementById('act-form-duracion').value.trim();
+        const estatus = document.getElementById('act-form-estatus').value;
+
+        try {
+          if (id) {
+            await Store.updateActividad(id, {
+              obra_id,
+              edificio: selectedObra.edificio,
+              actividad,
+              descripcion,
+              fecha_inicio,
+              fecha_fin,
+              duracion,
+              responsable,
+              estatus
+            });
+            UI.toast('Actividad Actualizada', `"${actividad}" fue modificada correctamente.`, 'success');
+          } else {
+            await Store.createActividad({
+              id: generateId('act'),
+              obra_id,
+              edificio: selectedObra.edificio,
+              actividad,
+              descripcion,
+              fecha_inicio,
+              fecha_fin,
+              duracion,
+              responsable,
+              estatus
+            });
+            UI.toast('Actividad Guardada', `Nueva actividad asignada a ${selectedObra.edificio}.`, 'success');
+          }
+
+          UI.closeModal('modal-actividad');
+          this.renderTable();
+        } catch (err) {
+          UI.toast('Error al Guardar Actividad', err.message, 'error');
+        }
+      },
+
+      confirmDelete(actId) {
+        const act = Store.getActividades().find(a => a.id === actId);
+        if (!act) return;
+
+        UI.confirm({
+          title: 'Eliminar Actividad',
+          message: `¿Confirmas que deseas eliminar la actividad "${act.actividad}" del proyecto ${act.edificio}?`,
+          confirmText: 'Eliminar',
+          onConfirm: async () => {
+            try {
+              await Store.deleteActividad(actId);
+              this.renderTable();
+              UI.toast('Actividad Eliminada', 'El registro fue eliminado del cronograma.', 'warning');
+            } catch (err) {
+              UI.toast('Error al Eliminar', err.message, 'error');
+            }
+          }
+        });
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 9. CONTROLADOR DE INFORMES (PESTAÑA INFORME - TABLA 4)
+     * ========================================================================
+     */
+    const InformesController = {
+      renderTable() {
+        const user = Store.getSessionUser();
+        if (!user || !['SUPER', 'ADMIN'].includes(user.rol)) return;
+
+        const search = document.getElementById('filter-inf-search').value.trim().toLowerCase();
+        const cierreFilter = document.getElementById('filter-inf-cierre').value;
+        const resumenFilter = document.getElementById('filter-inf-resumen').value;
+
+        const filtered = Store.getInformes().filter(inf => {
+          const matchesSearch =
+            inf.edificio.toLowerCase().includes(search) ||
+            (inf.observaciones && inf.observaciones.toLowerCase().includes(search));
+          const matchesCierre = !cierreFilter || inf.informe_cierre === cierreFilter;
+          const matchesResumen = !resumenFilter || inf.resumen_ejecutivo === resumenFilter;
+          return matchesSearch && matchesCierre && matchesResumen;
+        });
+
+        const tbody = document.getElementById('tbody-informes');
+
+        if (filtered.length === 0) {
+          tbody.innerHTML = `
+            <tr>
+              <td colspan="5">
+                <div class="empty-state">
+                  <i data-lucide="file-search" width="32" height="32"></i>
+                  <p>No se encontraron informes asociados.</p>
+                </div>
+              </td>
+            </tr>
+          `;
+          if (window.lucide) lucide.createIcons();
+          return;
+        }
+
+        tbody.innerHTML = filtered.map(inf => {
+          const cierreClass = 'val-' + inf.informe_cierre.replace(/\s+/g, '_');
+          const resumenClass = 'val-' + inf.resumen_ejecutivo.replace(/\s+/g, '_');
+
+          return `
+            <tr>
+              <td>
+                <div style="font-weight: 600; color: var(--primary-900);">${escapeHTML(inf.edificio)}</div>
+              </td>
+              <td>
+                <select class="inline-status-select ${cierreClass}"
+                        onchange="InformesController.updateInlineStatus('${inf.id}', 'informe_cierre', this)">
+                  <option value="PENDIENTE" ${inf.informe_cierre === 'PENDIENTE' ? 'selected' : ''}>PENDIENTE</option>
+                  <option value="EN REVISION" ${inf.informe_cierre === 'EN REVISION' ? 'selected' : ''}>EN REVISION</option>
+                  <option value="CULMINADO" ${inf.informe_cierre === 'CULMINADO' ? 'selected' : ''}>CULMINADO</option>
+                </select>
+              </td>
+              <td>
+                <select class="inline-status-select ${resumenClass}"
+                        onchange="InformesController.updateInlineStatus('${inf.id}', 'resumen_ejecutivo', this)">
+                  <option value="PENDIENTE" ${inf.resumen_ejecutivo === 'PENDIENTE' ? 'selected' : ''}>PENDIENTE</option>
+                  <option value="EN REVISION" ${inf.resumen_ejecutivo === 'EN REVISION' ? 'selected' : ''}>EN REVISION</option>
+                  <option value="CULMINADO" ${inf.resumen_ejecutivo === 'CULMINADO' ? 'selected' : ''}>CULMINADO</option>
+                </select>
+              </td>
+              <td>
+                <div class="obs-preview" title="${escapeHTML(inf.observaciones || 'Sin observaciones')}">
+                  ${inf.observaciones ? escapeHTML(inf.observaciones) : '<span style="color:var(--text-muted); font-style:italic;">Sin observaciones</span>'}
+                </div>
+              </td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="InformesController.openEditModal('${inf.id}')">
+                  <i data-lucide="file-edit" width="14" height="14"></i>
+                  Editar Informe
+                </button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+        if (window.lucide) lucide.createIcons();
+      },
+
+      async updateInlineStatus(informeId, field, selectEl) {
+        const user = Store.getSessionUser();
+        if (!user || !['SUPER', 'ADMIN'].includes(user.rol)) return;
+
+        const newVal = selectEl.value;
+        try {
+          await Store.updateInforme(informeId, { [field]: newVal });
+          selectEl.className = `inline-status-select val-${newVal.replace(/\s+/g, '_')}`;
+          UI.toast('Informe Actualizado', 'El estado del documento se guardó en la nube.', 'success');
+        } catch (err) {
+          UI.toast('Error al Actualizar', err.message, 'error');
+        }
+      },
+
+      openEditModal(informeId) {
+        const inf = Store.getInformes().find(i => i.id === informeId);
+        if (!inf) return;
+
+        document.getElementById('inf-form-id').value = inf.id;
+        document.getElementById('inf-form-edificio').value = inf.edificio;
+        document.getElementById('inf-form-cierre').value = inf.informe_cierre;
+        document.getElementById('inf-form-resumen').value = inf.resumen_ejecutivo;
+        document.getElementById('inf-form-observaciones').value = inf.observaciones || '';
+
+        UI.openModal('modal-informe');
+      },
+
+      async saveEditedInforme(event) {
+        event.preventDefault();
+        const user = Store.getSessionUser();
+        if (!user || !['SUPER', 'ADMIN'].includes(user.rol)) return;
+
+        const id = document.getElementById('inf-form-id').value;
+        const informe_cierre = document.getElementById('inf-form-cierre').value;
+        const resumen_ejecutivo = document.getElementById('inf-form-resumen').value;
+        const observaciones = document.getElementById('inf-form-observaciones').value.trim();
+
+        try {
+          await Store.updateInforme(id, {
+            informe_cierre,
+            resumen_ejecutivo,
+            observaciones
+          });
+
+          UI.closeModal('modal-informe');
+          this.renderTable();
+          UI.toast('Informe Guardado', 'Los estados y observaciones fueron actualizados.', 'success');
+        } catch (err) {
+          UI.toast('Error al Guardar', err.message, 'error');
+        }
+      }
+    };
+
     /**
      * ========================================================================
      * 10. CONTROLADOR DE USUARIOS Y REGLAS DE SEGURIDAD RBAC (TABLA 1)
@@ -2277,29 +3918,29 @@
         if (!targetUser) return;
 
         if (!this.canModifyTargetUser(currentUser, targetUser)) {
-      /* --- Gestión de Sesión --- */
-      getSessionUser() {
-        try {
-          const sessionId = SafeSession.get(STORAGE_KEYS.SESSION);
-          if (!sessionId) return null;
-          const users = this.getUsers();
-          const current = users.find(u => u.id === sessionId);
-          if (!current || current.autorizado !== true) {
-            SafeSession.remove(STORAGE_KEYS.SESSION);
-            return null;
-          }
-          return current;
-        } catch (e) {
-          return null;
+          UI.toast('Error de Permisos', 'No tiene privilegios para eliminar este usuario.', 'error');
+          return;
         }
-      },
 
-      setSessionUser(userId) {
-        SafeSession.set(STORAGE_KEYS.SESSION, userId);
-      },
+        if (currentUser.id === targetUser.id) {
+          UI.toast('Acción Inválida', 'No puede eliminar su propia sesión activa.', 'warning');
+          return;
+        }
 
-      clearSession() {
-        SafeSession.remove(STORAGE_KEYS.SESSION);
+        UI.confirm({
+          title: 'Eliminar Usuario',
+          message: `¿Confirmas que deseas eliminar permanentemente al usuario "${targetUser.nombre}"?`,
+          confirmText: 'Eliminar Usuario',
+          onConfirm: async () => {
+            try {
+              await Store.deleteUser(userId);
+              this.renderTable();
+              UI.toast('Usuario Eliminado', `${targetUser.nombre} fue removido del sistema.`, 'warning');
+            } catch (err) {
+              UI.toast('Error al Eliminar', err.message, 'error');
+            }
+          }
+        });
       }
     };
 
