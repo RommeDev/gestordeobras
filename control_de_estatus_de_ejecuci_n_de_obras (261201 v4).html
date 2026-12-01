@@ -1,0 +1,2338 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gestor de Obras | Control de Ejecución de Obras</title>
+  <!-- Tipografía corporativa moderna: Plus Jakarta Sans e Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <!-- Iconografía ligera: Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- SDK Oficial de Supabase JS v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- ========================================================================
+       HOJA DE ESTILOS (styles.css)
+       ======================================================================== -->
+  <style>
+    /* ==========================================================================
+       1. VARIABLES CSS Y SISTEMA DE DISEÑO (TOKENS)
+       ========================================================================== */
+    :root {
+      /* Superficies y Fondos */
+      --bg-app: #F8FAFC;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F1F5F9;
+      --bg-hover: #F8FAFC;
+
+      /* Colores Primarios Corporativos */
+      --primary-900: #0F172A;
+      --primary-800: #1E3A8A;
+      --primary-700: #1D4ED8;
+      --primary-100: #DBEAFE;
+      --primary-50: #EFF6FF;
+
+      /* Tipografía */
+      --text-primary: #1E293B;
+      --text-secondary: #64748B;
+      --text-muted: #94A3B8;
+      --text-inverse: #FFFFFF;
+
+      /* Bordes y Sombras */
+      --border-color: #E2E8F0;
+      --border-focus: #1E3A8A;
+      --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.07), 0 2px 4px -2px rgba(15, 23, 42, 0.05);
+      --shadow-lg: 0 10px 25px -5px rgba(15, 23, 42, 0.1), 0 8px 10px -6px rgba(15, 23, 42, 0.05);
+
+      /* Estados Semánticos */
+      --danger-bg: #FEF2F2;
+      --danger-text: #DC2626;
+      --danger-border: #FECACA;
+      --success-bg: #F0FDF4;
+      --success-text: #15803D;
+      --success-border: #BBF7D0;
+      --warning-bg: #FFFBEB;
+      --warning-text: #B45309;
+      --warning-border: #FDE68A;
+
+      /* Radios y Transiciones */
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-full: 9999px;
+      --transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+
+      /* Dimensiones Layout */
+      --sidebar-width: 268px;
+    }
+
+    /* ==========================================================================
+       2. RESET Y ESTILOS BASE
+       ========================================================================== */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    h1, h2, h3, h4, .brand-title {
+      font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+      color: var(--text-primary);
+      letter-spacing: -0.02em;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: 0.875rem;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* ==========================================================================
+       3. SISTEMA DE NOTIFICACIONES TOAST
+       ========================================================================== */
+    .toast-container {
+      position: fixed;
+      top: 1.25rem;
+      right: 1.25rem;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      pointer-events: none;
+    }
+
+    .toast {
+      pointer-events: auto;
+      min-width: 290px;
+      max-width: 390px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-left-width: 4px;
+      border-radius: var(--radius-md);
+      padding: 0.875rem 1rem;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+      animation: slideInRight 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .toast.toast-success { border-left-color: #16A34A; }
+    .toast.toast-error { border-left-color: #DC2626; }
+    .toast.toast-warning { border-left-color: #D97706; }
+    .toast.toast-info { border-left-color: var(--primary-800); }
+
+    .toast-icon {
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .toast-success .toast-icon { color: #16A34A; }
+    .toast-error .toast-icon { color: #DC2626; }
+    .toast-warning .toast-icon { color: #D97706; }
+    .toast-info .toast-icon { color: var(--primary-800); }
+
+    .toast-body {
+      flex: 1;
+    }
+
+    .toast-title {
+      font-weight: 600;
+      font-size: 0.85rem;
+      color: var(--text-primary);
+    }
+
+    .toast-message {
+      font-size: 0.8rem;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    @keyframes slideInRight {
+      from { opacity: 0; transform: translateX(24px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    @keyframes fadeOutRight {
+      to { opacity: 0; transform: translateX(24px); }
+    }
+
+    /* ==========================================================================
+       4. COMPONENTES REUTILIZABLES (BOTONES, FORMULARIOS, BADGES)
+       ========================================================================== */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      padding: 0.55rem 1rem;
+      border-radius: var(--radius-sm);
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: var(--transition);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    .btn-primary {
+      background-color: var(--primary-900);
+      color: var(--text-inverse);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--primary-800);
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      background-color: var(--bg-surface);
+      color: var(--text-primary);
+      border-color: var(--border-color);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background-color: var(--bg-subtle);
+      border-color: #CBD5E1;
+    }
+
+    .btn-danger {
+      background-color: var(--danger-bg);
+      color: var(--danger-text);
+      border-color: var(--danger-border);
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background-color: #FEE2E2;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 0.4rem 0.6rem;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background-color: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    .btn-sm {
+      padding: 0.35rem 0.65rem;
+      font-size: 0.78rem;
+      border-radius: var(--radius-sm);
+    }
+
+    .btn-icon {
+      padding: 0.4rem;
+      border-radius: var(--radius-sm);
+    }
+
+    .btn-full {
+      width: 100%;
+    }
+
+    /* Formularios */
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.38rem;
+    }
+
+    .form-label {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .form-label span.req {
+      color: #DC2626;
+      margin-left: 2px;
+    }
+
+    .form-control {
+      width: 100%;
+      padding: 0.6rem 0.85rem;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-surface);
+      color: var(--text-primary);
+      transition: var(--transition);
+      outline: none;
+    }
+
+    textarea.form-control {
+      resize: vertical;
+      min-height: 82px;
+    }
+
+    .form-control::placeholder {
+      color: var(--text-muted);
+    }
+
+    .form-control:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.12);
+    }
+
+    .form-hint {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    /* Badges de Estatus (Obras, Actividades e Informes) */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.22rem 0.65rem;
+      border-radius: var(--radius-full);
+      font-size: 0.73rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+
+    .badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: currentColor;
+    }
+
+    /* Estatus de Obras */
+    .status-PENDIENTE { background-color: #F1F5F9; color: #475569; border: 1px solid #E2E8F0; }
+    .status-EN_DEMOLICION { background-color: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; }
+    .status-DEMOLIDO { background-color: #FEE2E2; color: #B91C1C; border: 1px solid #FECACA; }
+    .status-APUNTALADO { background-color: #E0E7FF; color: #3730A3; border: 1px solid #C7D2FE; }
+    .status-EN_REPARACION { background-color: #DBEAFE; color: #1D4ED8; border: 1px solid #BFDBFE; }
+    .status-REPARADO { background-color: #DCFCE7; color: #15803D; border: 1px solid #BBF7D0; }
+
+    /* Estatus de Actividades */
+    .act-INICIO { background-color: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; }
+    .act-PROCESO { background-color: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; }
+    .act-FIN { background-color: #DCFCE7; color: #15803D; border: 1px solid #BBF7D0; }
+
+    /* Estatus de Informes */
+    .inf-PENDIENTE { background-color: #F1F5F9; color: #475569; border: 1px solid #E2E8F0; }
+    .inf-EN_REVISION { background-color: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; }
+    .inf-CULMINADO { background-color: #DCFCE7; color: #15803D; border: 1px solid #BBF7D0; }
+
+    /* Selectores compactos en línea para Informes */
+    .inline-status-select {
+      padding: 0.32rem 0.6rem;
+      border-radius: var(--radius-full);
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--border-color);
+      cursor: pointer;
+      outline: none;
+      transition: var(--transition);
+    }
+
+    .inline-status-select.val-PENDIENTE { background-color: #F1F5F9; color: #475569; border-color: #CBD5E1; }
+    .inline-status-select.val-EN_REVISION { background-color: #FEF3C7; color: #B45309; border-color: #FCD34D; }
+    .inline-status-select.val-CULMINADO { background-color: #DCFCE7; color: #15803D; border-color: #86EFAC; }
+
+    /* Badges de Roles */
+    .role-SUPER { background-color: #0F172A; color: #FFFFFF; }
+    .role-ADMIN { background-color: #DBEAFE; color: #1E3A8A; }
+    .role-USUARIO { background-color: #F1F5F9; color: #334155; }
+    .role-LECTOR { background-color: #FEF9C3; color: #854D0E; }
+
+    /* ==========================================================================
+       5. VISTA 1: PANTALLA DE AUTENTICACIÓN
+       ========================================================================== */
+    .auth-wrapper {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+      background: radial-gradient(circle at top right, #E2E8F0 0%, #F8FAFC 45%, #F1F5F9 100%);
+    }
+
+    .auth-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      padding: 2.25rem;
+    }
+
+    .auth-header {
+      text-align: center;
+      margin-bottom: 1.75rem;
+    }
+
+    .auth-logo {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary-900), var(--primary-800));
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 1rem;
+      box-shadow: var(--shadow-md);
+    }
+
+    .auth-header h1 {
+      font-size: 1.375rem;
+      font-weight: 700;
+    }
+
+    .auth-header p {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      margin-top: 0.25rem;
+    }
+
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--bg-subtle);
+      padding: 0.25rem;
+      border-radius: var(--radius-md);
+      margin-bottom: 1.5rem;
+    }
+
+    .auth-tab {
+      padding: 0.5rem;
+      border: none;
+      background: transparent;
+      border-radius: var(--radius-sm);
+      font-weight: 600;
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: var(--transition);
+    }
+
+    .auth-tab.active {
+      background: var(--bg-surface);
+      color: var(--primary-900);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .auth-form {
+      display: flex;
+      flex-direction: column;
+      gap: 1.1rem;
+    }
+
+    .auth-alert {
+      padding: 0.85rem 1rem;
+      border-radius: var(--radius-md);
+      font-size: 0.825rem;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.65rem;
+      line-height: 1.4;
+    }
+
+    .auth-alert.warning {
+      background: var(--warning-bg);
+      color: var(--warning-text);
+      border: 1px solid var(--warning-border);
+    }
+
+    .auth-alert.success {
+      background: var(--success-bg);
+      color: var(--success-text);
+      border: 1px solid var(--success-border);
+    }
+
+    .auth-alert.error {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      border: 1px solid var(--danger-border);
+    }
+
+    .auth-demo-hint {
+      margin-top: 1.5rem;
+      padding-top: 1.1rem;
+      border-top: 1px dashed var(--border-color);
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+      text-align: center;
+    }
+
+    /* ==========================================================================
+       6. VISTA 2: DASHBOARD PRINCIPAL (SIDEBAR + CONTENIDO)
+       ========================================================================== */
+    .app-layout {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Sidebar Izquierda */
+    .sidebar {
+      width: var(--sidebar-width);
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-color);
+      display: flex;
+      flex-direction: column;
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 40;
+      transition: transform 0.25s ease;
+    }
+
+    .sidebar-header {
+      padding: 1.35rem 1.25rem;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .sidebar-brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: var(--primary-900);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .sidebar-brand-text {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sidebar-brand-text strong {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 0.98rem;
+      color: var(--primary-900);
+      line-height: 1.2;
+    }
+
+    .sidebar-brand-text span {
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+    }
+
+    .sidebar-user-card {
+      margin: 1rem 1rem 0.5rem;
+      padding: 0.85rem;
+      background: var(--bg-app);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+
+    .user-card-top {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+    }
+
+    .user-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--primary-800);
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 0.8rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .user-meta {
+      overflow: hidden;
+    }
+
+    .user-meta-name {
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .user-meta-email {
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sidebar-nav {
+      flex: 1;
+      padding: 0.75rem 0.85rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      overflow-y: auto;
+    }
+
+    .nav-section-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      padding: 0.5rem 0.65rem 0.25rem;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 0.7rem;
+      padding: 0.62rem 0.85rem;
+      border-radius: var(--radius-sm);
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-weight: 500;
+      font-size: 0.86rem;
+      cursor: pointer;
+      transition: var(--transition);
+      text-align: left;
+      width: 100%;
+    }
+
+    .nav-item:hover {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    .nav-item.active {
+      background: var(--primary-900);
+      color: #FFFFFF;
+      font-weight: 600;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .sidebar-footer {
+      padding: 1rem;
+      border-top: 1px solid var(--border-color);
+    }
+
+    /* Área Principal Derecha */
+    .main-content {
+      flex: 1;
+      margin-left: var(--sidebar-width);
+      padding: 1.75rem 2.25rem;
+      max-width: calc(100vw - var(--sidebar-width));
+    }
+
+    .mobile-topbar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.85rem 1.25rem;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-color);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.75rem;
+      flex-wrap: wrap;
+    }
+
+    .page-header h2 {
+      font-size: 1.5rem;
+      font-weight: 700;
+    }
+
+    .page-header p {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      margin-top: 0.2rem;
+    }
+
+    /* Tarjetas Contenedoras */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      padding: 1.5rem;
+    }
+
+    /* KPIs Resumen Rápido */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 1rem 1.15rem;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .kpi-label {
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .kpi-value {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 1.65rem;
+      font-weight: 700;
+      color: var(--primary-900);
+      margin-top: 0.25rem;
+    }
+
+    /* ==========================================================================
+       7. PESTAÑA 1: FORMULARIO DE NUEVA OBRA
+       ========================================================================== */
+    .form-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1.25rem;
+    }
+
+    .form-section-divider {
+      grid-column: 1 / -1;
+      border-top: 1px solid var(--border-color);
+      padding-top: 1.1rem;
+      margin-top: 0.35rem;
+    }
+
+    .form-section-divider h4 {
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--primary-900);
+    }
+
+    .form-section-divider p {
+      font-size: 0.8rem;
+      color: var(--text-secondary);
+    }
+
+    .form-actions-bar {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.75rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border-color);
+    }
+
+    /* ==========================================================================
+       8. PESTAÑAS DE TABLAS Y FILTROS (OBRAS, ACTIVIDADES, INFORME, USUARIOS)
+       ========================================================================== */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem;
+      margin-bottom: 1.25rem;
+      flex-wrap: wrap;
+    }
+
+    .toolbar-filters {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      flex: 1;
+    }
+
+    .search-box {
+      position: relative;
+      min-width: 240px;
+      flex: 1;
+      max-width: 340px;
+    }
+
+    .search-box i {
+      position: absolute;
+      left: 0.75rem;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .search-box input {
+      padding-left: 2.3rem;
+    }
+
+    .filter-select {
+      min-width: 175px;
+    }
+
+    .table-responsive {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.85rem;
+    }
+
+    thead {
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    th {
+      padding: 0.78rem 1rem;
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--border-color);
+      vertical-align: middle;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    tbody tr:hover {
+      background-color: var(--bg-hover);
+    }
+
+    .doc-links-group {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+
+    .doc-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.28rem 0.55rem;
+      font-size: 0.74rem;
+      font-weight: 500;
+      border-radius: var(--radius-sm);
+      background: var(--primary-50);
+      color: var(--primary-800);
+      border: 1px solid var(--primary-100);
+      text-decoration: none;
+      transition: var(--transition);
+    }
+
+    .doc-btn:hover {
+      background: var(--primary-100);
+    }
+
+    .doc-empty {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      padding: 0.25rem 0.4rem;
+    }
+
+    .actions-cell {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .obs-preview {
+      max-width: 260px;
+      font-size: 0.8rem;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Switch Autorizado en Usuarios */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 40px;
+      height: 22px;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background-color: #CBD5E1;
+      transition: 0.25s;
+      border-radius: 22px;
+    }
+
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 16px;
+      width: 16px;
+      left: 3px;
+      bottom: 3px;
+      background-color: white;
+      transition: 0.25s;
+      border-radius: 50%;
+      box-shadow: var(--shadow-xs);
+    }
+
+    input:checked + .slider {
+      background-color: #16A34A;
+    }
+
+    input:checked + .slider:before {
+      transform: translateX(18px);
+    }
+
+    input:disabled + .slider {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* ==========================================================================
+       9. PESTAÑA 3: TABLERO KANBAN (PROCESO + DRAG & DROP)
+       ========================================================================== */
+    .kanban-board {
+      display: flex;
+      gap: 1rem;
+      overflow-x: auto;
+      padding-bottom: 1rem;
+      align-items: flex-start;
+      min-height: calc(100vh - 190px);
+    }
+
+    .kanban-column {
+      flex: 0 0 285px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100vh - 195px);
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .kanban-column.drag-over {
+      background: var(--primary-50);
+      border-color: var(--primary-700);
+      border-style: dashed;
+    }
+
+    .kanban-col-header {
+      padding: 0.85rem 0.95rem;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(255, 255, 255, 0.6);
+      border-radius: var(--radius-md) var(--radius-md) 0 0;
+    }
+
+    .kanban-col-count {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      color: var(--text-primary);
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 0.1rem 0.5rem;
+      border-radius: var(--radius-full);
+    }
+
+    .kanban-cards {
+      padding: 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.7rem;
+      overflow-y: auto;
+      min-height: 140px;
+    }
+
+    .kanban-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 0.9rem;
+      box-shadow: var(--shadow-xs);
+      transition: var(--transition);
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+
+    .kanban-card[draggable="true"] {
+      cursor: grab;
+    }
+
+    .kanban-card[draggable="true"]:hover {
+      border-color: #CBD5E1;
+      box-shadow: var(--shadow-md);
+      transform: translateY(-2px);
+    }
+
+    .kanban-card.dragging {
+      opacity: 0.45;
+      cursor: grabbing;
+    }
+
+    .kanban-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .kanban-card-title {
+      font-weight: 700;
+      font-size: 0.88rem;
+      color: var(--text-primary);
+      line-height: 1.3;
+    }
+
+    .kanban-card-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+    }
+
+    .kanban-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .kanban-card-docs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      padding-top: 0.45rem;
+      border-top: 1px solid var(--bg-subtle);
+    }
+
+    .kanban-doc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      font-size: 0.7rem;
+      font-weight: 600;
+      padding: 0.2rem 0.45rem;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      color: var(--primary-800);
+      text-decoration: none;
+      transition: var(--transition);
+    }
+
+    .kanban-doc-pill:hover {
+      background: var(--primary-100);
+    }
+
+    /* ==========================================================================
+       10. MODALES PERSONALIZADOS (EDICIÓN Y CONFIRMACIÓN)
+       ========================================================================== */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.5);
+      backdrop-filter: blur(2px);
+      z-index: 1000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      animation: fadeIn 0.18s ease;
+    }
+
+    .modal-dialog {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      width: 100%;
+      max-width: 580px;
+      max-height: 90vh;
+      overflow-y: auto;
+      animation: scaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .modal-dialog.modal-sm {
+      max-width: 430px;
+    }
+
+    .modal-header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .modal-header h3 {
+      font-size: 1.1rem;
+      font-weight: 700;
+    }
+
+    .modal-body {
+      padding: 1.5rem;
+    }
+
+    .modal-footer {
+      padding: 1rem 1.5rem;
+      border-top: 1px solid var(--border-color);
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.75rem;
+      background: var(--bg-app);
+      border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @keyframes scaleIn {
+      from { opacity: 0; transform: scale(0.96); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 3rem 1.5rem;
+      color: var(--text-secondary);
+    }
+
+    .empty-state i {
+      color: var(--text-muted);
+      margin-bottom: 0.75rem;
+    }
+
+    /* ==========================================================================
+       11. RESPONSIVE DESIGN
+       ========================================================================== */
+    @media (max-width: 960px) {
+      .sidebar {
+        transform: translateX(-100%);
+      }
+
+      .sidebar.open {
+        transform: translateX(0);
+        box-shadow: var(--shadow-lg);
+      }
+
+      .main-content {
+        margin-left: 0;
+        max-width: 100vw;
+        padding: 1.25rem;
+      }
+
+      .mobile-topbar {
+        display: flex;
+      }
+
+      .form-grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Contenedor Global de Notificaciones Toast -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- ========================================================================
+       VISTA 1: PANTALLA DE AUTENTICACIÓN (LOGIN / REGISTRO)
+       ======================================================================== -->
+  <section id="view-auth" class="auth-wrapper">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="auth-logo">
+          <i data-lucide="building-2" width="24" height="24"></i>
+        </div>
+        <h1>Gestor de Obras</h1>
+        <p>Control de Estatus de Ejecución de Obras</p>
+      </div>
+
+      <!-- Selector de Pestañas Login / Registro -->
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="tab-btn-login" class="auth-tab active" onclick="AuthController.switchAuthTab('login')">
+          Iniciar Sesión
+        </button>
+        <button type="button" id="tab-btn-register" class="auth-tab" onclick="AuthController.switchAuthTab('register')">
+          Solicitar Acceso
+        </button>
+      </div>
+
+      <!-- Mensaje de Estado de Autenticación -->
+      <div id="auth-feedback" class="hidden" style="margin-bottom: 1.1rem;"></div>
+
+      <!-- Formulario de Inicio de Sesión -->
+      <form id="form-login" class="auth-form" onsubmit="AuthController.handleLogin(event)">
+        <div class="form-group">
+          <label class="form-label" for="login-email">Correo Electrónico <span class="req">*</span></label>
+          <input type="email" id="login-email" class="form-control" placeholder="usuario@empresa.com" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="login-password">Contraseña <span class="req">*</span></label>
+          <input type="password" id="login-password" class="form-control" placeholder="••••••••" required />
+        </div>
+
+        <button type="submit" id="btn-login-submit" class="btn btn-primary btn-full" style="margin-top: 0.35rem;">
+          <i data-lucide="log-in" width="17" height="17"></i>
+          Ingresar al Sistema
+        </button>
+      </form>
+
+      <!-- Formulario de Registro -->
+      <form id="form-register" class="auth-form hidden" onsubmit="AuthController.handleRegister(event)">
+        <div class="form-group">
+          <label class="form-label" for="reg-nombre">Nombre Completo <span class="req">*</span></label>
+          <input type="text" id="reg-nombre" class="form-control" placeholder="Ej. Arq. Carlos Mendoza" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="reg-cedula">Cédula / Documento ID <span class="req">*</span></label>
+          <input type="text" id="reg-cedula" class="form-control" placeholder="Ej. 18452910" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="reg-email">Correo Electrónico <span class="req">*</span></label>
+          <input type="email" id="reg-email" class="form-control" placeholder="correo@empresa.com" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="reg-password">Contraseña <span class="req">*</span></label>
+          <input type="password" id="reg-password" class="form-control" placeholder="Mínimo 6 caracteres" minlength="6" required />
+        </div>
+
+        <button type="submit" id="btn-register-submit" class="btn btn-primary btn-full" style="margin-top: 0.35rem;">
+          <i data-lucide="user-plus" width="17" height="17"></i>
+          Registrar Cuenta
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       VISTA 2: DASHBOARD PRINCIPAL (2 COLUMNAS)
+       ======================================================================== -->
+  <section id="view-dashboard" class="hidden">
+    <!-- Barra Superior Móvil -->
+    <header class="mobile-topbar">
+      <div style="display: flex; align-items: center; gap: 0.6rem;">
+        <div class="sidebar-brand-icon" style="width: 30px; height: 30px;">
+          <i data-lucide="building-2" width="16" height="16"></i>
+        </div>
+        <strong style="font-size: 0.95rem;">Gestor de Obras</strong>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="UI.toggleSidebar()">
+        <i data-lucide="menu" width="18" height="18"></i>
+      </button>
+    </header>
+
+    <div class="app-layout">
+      <!-- Barra Lateral Izquierda (Sidebar) -->
+      <aside id="app-sidebar" class="sidebar">
+        <div class="sidebar-header">
+          <div class="sidebar-brand-icon">
+            <i data-lucide="building-2" width="20" height="20"></i>
+          </div>
+          <div class="sidebar-brand-text">
+            <strong>Gestor de Obras</strong>
+            <span id="db-connection-badge">Conectando...</span>
+          </div>
+        </div>
+
+        <!-- Perfil del Usuario Logueado -->
+        <div class="sidebar-user-card">
+          <div class="user-card-top">
+            <div id="sidebar-user-avatar" class="user-avatar">AP</div>
+            <div class="user-meta">
+              <div id="sidebar-user-name" class="user-meta-name">Usuario</div>
+              <div id="sidebar-user-email" class="user-meta-email">correo@dominio.com</div>
+            </div>
+          </div>
+          <div>
+            <span id="sidebar-user-role-badge" class="badge role-SUPER">SUPER</span>
+          </div>
+        </div>
+
+        <!-- Menú de Navegación (6 Pestañas con RBAC) -->
+        <nav class="sidebar-nav" aria-label="Menú principal">
+          <div class="nav-section-label">Módulos del Sistema</div>
+
+          <button type="button" id="nav-obras" class="nav-item" onclick="DashboardController.navigate('obras')">
+            <i data-lucide="plus-circle" width="18" height="18"></i>
+            <span>OBRAS</span>
+          </button>
+
+          <button type="button" id="nav-tabla" class="nav-item" onclick="DashboardController.navigate('tabla')">
+            <i data-lucide="table-2" width="18" height="18"></i>
+            <span>TABLA</span>
+          </button>
+
+          <button type="button" id="nav-proceso" class="nav-item" onclick="DashboardController.navigate('proceso')">
+            <i data-lucide="kanban" width="18" height="18"></i>
+            <span>PROCESO</span>
+          </button>
+
+          <button type="button" id="nav-actividades" class="nav-item" onclick="DashboardController.navigate('actividades')">
+            <i data-lucide="list-checks" width="18" height="18"></i>
+            <span>ACTIVIDADES</span>
+          </button>
+
+          <button type="button" id="nav-informe" class="nav-item" onclick="DashboardController.navigate('informe')">
+            <i data-lucide="file-spreadsheet" width="18" height="18"></i>
+            <span>INFORME</span>
+          </button>
+
+          <button type="button" id="nav-usuarios" class="nav-item" onclick="DashboardController.navigate('usuarios')">
+            <i data-lucide="users" width="18" height="18"></i>
+            <span>USUARIOS</span>
+          </button>
+        </nav>
+
+        <!-- Botón Cerrar Sesión -->
+        <div class="sidebar-footer">
+          <button type="button" class="btn btn-secondary btn-full" onclick="AuthController.logout()">
+            <i data-lucide="log-out" width="16" height="16"></i>
+            Cerrar Sesión
+          </button>
+        </div>
+      </aside>
+
+      <!-- Área de Contenido Derecha -->
+      <main class="main-content">
+        <!-- ==================================================================
+             PESTAÑA 1: OBRAS (REGISTRO DE NUEVA OBRA)
+             ================================================================== -->
+        <div id="section-obras" class="dashboard-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Registro de Nueva Obra</h2>
+              <p>Ingrese los datos técnicos y enlaces documentales. Se creará automáticamente su registro de control en Informes.</p>
+            </div>
+          </div>
+
+          <div class="card" style="max-width: 860px;">
+            <form id="form-new-obra" class="form-grid-2" onsubmit="ObrasController.createObra(event)">
+              <div class="form-group">
+                <label class="form-label" for="obra-edificio">Nombre del Edificio / Proyecto <span class="req">*</span></label>
+                <input type="text" id="obra-edificio" class="form-control" placeholder="Ej. Torre Residencial Altamira" required />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-ciudad">Ciudad <span class="req">*</span></label>
+                <input type="text" id="obra-ciudad" class="form-control" placeholder="Ej. Caracas" required />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-direccion">Dirección Exacta <span class="req">*</span></label>
+                <input type="text" id="obra-direccion" class="form-control" placeholder="Av. Principal, Sector Centro, Parcela 14" required />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-estatus">Estatus Inicial de Ejecución <span class="req">*</span></label>
+                <select id="obra-estatus" class="form-control" required>
+                  <option value="PENDIENTE">PENDIENTE</option>
+                  <option value="EN DEMOLICION">EN DEMOLICION</option>
+                  <option value="DEMOLIDO">DEMOLIDO</option>
+                  <option value="APUNTALADO">APUNTALADO</option>
+                  <option value="EN REPARACION">EN REPARACION</option>
+                  <option value="REPARADO">REPARADO</option>
+                </select>
+              </div>
+
+              <div class="form-section-divider">
+                <h4>Documentación Técnica Digital (Opcional)</h4>
+                <p>Adjunte enlaces externos válidos (Google Drive, SharePoint, Dropbox, etc.).</p>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-certificado">URL de Certificado</label>
+                <input type="url" id="obra-certificado" class="form-control" placeholder="https://drive.google.com/file/d/..." />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-informe-fase2">URL de Informe Fase 2</label>
+                <input type="url" id="obra-informe-fase2" class="form-control" placeholder="https://drive.google.com/file/d/..." />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-proyecto-apuntalamiento">URL de Proyecto Apuntalamiento</label>
+                <input type="url" id="obra-proyecto-apuntalamiento" class="form-control" placeholder="https://drive.google.com/file/d/..." />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-proyecto-reparacion">URL de Proyecto Reparación</label>
+                <input type="url" id="obra-proyecto-reparacion" class="form-control" placeholder="https://drive.google.com/file/d/..." />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-informe">URL de Informe de Cierre</label>
+                <input type="url" id="obra-informe" class="form-control" placeholder="https://drive.google.com/file/d/..." />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="obra-ficha">URL de Ficha Ejecutiva</label>
+                <input type="url" id="obra-ficha" class="form-control" placeholder="https://drive.google.com/file/d/..." />
+              </div>
+
+              <div class="form-actions-bar">
+                <button type="reset" class="btn btn-secondary">Limpiar Campos</button>
+                <button type="submit" class="btn btn-primary">
+                  <i data-lucide="save" width="16" height="16"></i>
+                  Guardar Registro de Obra
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- ==================================================================
+             PESTAÑA 2: TABLA (LISTADO GENERAL DE OBRAS)
+             ================================================================== -->
+        <div id="section-tabla" class="dashboard-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Listado General de Obras</h2>
+              <p>Consulta, filtrado y gestión documental de todos los proyectos registrados.</p>
+            </div>
+            <button type="button" id="btn-quick-new-obra" class="btn btn-primary" onclick="DashboardController.navigate('obras')">
+              <i data-lucide="plus" width="16" height="16"></i>
+              Nueva Obra
+            </button>
+          </div>
+
+          <!-- KPIs rápidos -->
+          <div id="obras-kpi-container" class="kpi-grid"></div>
+
+          <div class="card">
+            <!-- Barra de Búsqueda y Filtros -->
+            <div class="toolbar">
+              <div class="toolbar-filters">
+                <div class="search-box">
+                  <i data-lucide="search" width="16" height="16"></i>
+                  <input type="text" id="filter-search" class="form-control" placeholder="Buscar por edificio o dirección..." oninput="ObrasController.renderTable()" />
+                </div>
+
+                <select id="filter-estatus" class="form-control filter-select" onchange="ObrasController.renderTable()">
+                  <option value="">Todos los Estatus</option>
+                  <option value="PENDIENTE">PENDIENTE</option>
+                  <option value="EN DEMOLICION">EN DEMOLICION</option>
+                  <option value="DEMOLIDO">DEMOLIDO</option>
+                  <option value="APUNTALADO">APUNTALADO</option>
+                  <option value="EN REPARACION">EN REPARACION</option>
+                  <option value="REPARADO">REPARADO</option>
+                </select>
+
+                <select id="filter-ciudad" class="form-control filter-select" onchange="ObrasController.renderTable()">
+                  <option value="">Todas las Ciudades</option>
+                </select>
+              </div>
+
+              <button type="button" class="btn btn-secondary btn-sm" onclick="ObrasController.resetFilters()">
+                <i data-lucide="rotate-ccw" width="14" height="14"></i>
+                Limpiar Filtros
+              </button>
+            </div>
+
+            <!-- Tabla Responsiva -->
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Edificio / Proyecto</th>
+                    <th>Ciudad y Dirección</th>
+                    <th>Estatus</th>
+                    <th>Documentación</th>
+                    <th id="th-obras-acciones">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-obras"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================================================================
+             PESTAÑA 3: PROCESO (TABLERO KANBAN DRAG & DROP)
+             ================================================================== -->
+        <div id="section-proceso" class="dashboard-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Tablero de Proceso Constructivo</h2>
+              <p id="kanban-subtitle">Arrastre y suelte las tarjetas entre columnas para actualizar el estatus en tiempo real.</p>
+            </div>
+          </div>
+
+          <div id="kanban-board" class="kanban-board"></div>
+        </div>
+
+        <!-- ==================================================================
+             PESTAÑA 4: ACTIVIDADES (GESTIÓN DE TABLA 3)
+             ================================================================== -->
+        <div id="section-actividades" class="dashboard-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Cronograma y Actividades de Obra</h2>
+              <p>Planificación, seguimiento de fechas, duración y responsables técnicos por proyecto.</p>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="ActividadesController.openCreateModal()">
+              <i data-lucide="plus" width="16" height="16"></i>
+              Nueva Actividad
+            </button>
+          </div>
+
+          <div class="card">
+            <div class="toolbar">
+              <div class="toolbar-filters">
+                <div class="search-box">
+                  <i data-lucide="search" width="16" height="16"></i>
+                  <input type="text" id="filter-act-search" class="form-control" placeholder="Buscar actividad o responsable..." oninput="ActividadesController.renderTable()" />
+                </div>
+
+                <select id="filter-act-edificio" class="form-control filter-select" onchange="ActividadesController.renderTable()">
+                  <option value="">Todos los Edificios</option>
+                </select>
+
+                <select id="filter-act-estatus" class="form-control filter-select" onchange="ActividadesController.renderTable()">
+                  <option value="">Todos los Estatus</option>
+                  <option value="INICIO">INICIO</option>
+                  <option value="PROCESO">PROCESO</option>
+                  <option value="FIN">FIN</option>
+                </select>
+              </div>
+
+              <button type="button" class="btn btn-secondary btn-sm" onclick="ActividadesController.resetFilters()">
+                <i data-lucide="rotate-ccw" width="14" height="14"></i>
+                Limpiar Filtros
+              </button>
+            </div>
+
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Edificio</th>
+                    <th>Actividad y Descripción</th>
+                    <th>Fechas (Inicio / Fin)</th>
+                    <th>Duración</th>
+                    <th>Responsable</th>
+                    <th>Estatus</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-actividades"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================================================================
+             PESTAÑA 5: INFORME (GESTIÓN DE TABLA 4 - RELACIÓN 1:1 CON OBRAS)
+             ================================================================== -->
+        <div id="section-informe" class="dashboard-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Control de Informes Ejecutivos y de Cierre</h2>
+              <p>Seguimiento documental sincronizado 1 a 1 con cada obra registrada en el sistema.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="toolbar">
+              <div class="toolbar-filters">
+                <div class="search-box">
+                  <i data-lucide="search" width="16" height="16"></i>
+                  <input type="text" id="filter-inf-search" class="form-control" placeholder="Buscar por edificio u observaciones..." oninput="InformesController.renderTable()" />
+                </div>
+
+                <select id="filter-inf-cierre" class="form-control filter-select" onchange="InformesController.renderTable()">
+                  <option value="">Informe Cierre: Todos</option>
+                  <option value="PENDIENTE">PENDIENTE</option>
+                  <option value="EN REVISION">EN REVISION</option>
+                  <option value="CULMINADO">CULMINADO</option>
+                </select>
+
+                <select id="filter-inf-resumen" class="form-control filter-select" onchange="InformesController.renderTable()">
+                  <option value="">Resumen Ejecutivo: Todos</option>
+                  <option value="PENDIENTE">PENDIENTE</option>
+                  <option value="EN REVISION">EN REVISION</option>
+                  <option value="CULMINADO">CULMINADO</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Edificio / Proyecto</th>
+                    <th>Informe de Cierre</th>
+                    <th>Resumen Ejecutivo</th>
+                    <th>Observaciones</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-informes"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================================================================
+             PESTAÑA 6: USUARIOS (GESTIÓN DE ACCESOS Y ROLES)
+             ================================================================== -->
+        <div id="section-usuarios" class="dashboard-section hidden">
+          <div class="page-header">
+            <div>
+              <h2>Gestión de Usuarios y Permisos</h2>
+              <p>Administración de cuentas registradas, niveles de acceso (RBAC) y autorización de ingreso.</p>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="UsersController.openCreateModal()">
+              <i data-lucide="user-plus" width="16" height="16"></i>
+              Nuevo Usuario
+            </button>
+          </div>
+
+          <div class="card">
+            <div class="toolbar">
+              <div class="toolbar-filters">
+                <div class="search-box">
+                  <i data-lucide="search" width="16" height="16"></i>
+                  <input type="text" id="filter-user-search" class="form-control" placeholder="Buscar por nombre, cédula o correo..." oninput="UsersController.renderTable()" />
+                </div>
+                <select id="filter-user-rol" class="form-control filter-select" onchange="UsersController.renderTable()">
+                  <option value="">Todos los Roles</option>
+                  <option value="SUPER">SUPER</option>
+                  <option value="ADMIN">ADMIN</option>
+                  <option value="USUARIO">USUARIO</option>
+                  <option value="LECTOR">LECTOR</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Usuario</th>
+                    <th>Cédula</th>
+                    <th>Fecha Registro</th>
+                    <th>Rol</th>
+                    <th>Autorizado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-usuarios"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       MODAL: EDITAR OBRA
+       ======================================================================== -->
+  <div id="modal-edit-obra" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>Editar Registro de Obra</h3>
+        <button type="button" class="btn btn-ghost btn-icon" onclick="UI.closeModal('modal-edit-obra')">
+          <i data-lucide="x" width="18" height="18"></i>
+        </button>
+      </div>
+      <form id="form-edit-obra" onsubmit="ObrasController.saveEditedObra(event)">
+        <div class="modal-body form-grid-2">
+          <input type="hidden" id="edit-obra-id" />
+
+          <div class="form-group">
+            <label class="form-label" for="edit-obra-edificio">Edificio / Proyecto <span class="req">*</span></label>
+            <input type="text" id="edit-obra-edificio" class="form-control" required />
+            <span class="form-hint">Si cambia el nombre, se actualizará en Actividades e Informes.</span>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="edit-obra-ciudad">Ciudad <span class="req">*</span></label>
+            <input type="text" id="edit-obra-ciudad" class="form-control" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="edit-obra-direccion">Dirección <span class="req">*</span></label>
+            <input type="text" id="edit-obra-direccion" class="form-control" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="edit-obra-estatus">Estatus <span class="req">*</span></label>
+            <select id="edit-obra-estatus" class="form-control" required>
+              <option value="PENDIENTE">PENDIENTE</option>
+              <option value="EN DEMOLICION">EN DEMOLICION</option>
+              <option value="DEMOLIDO">DEMOLIDO</option>
+              <option value="APUNTALADO">APUNTALADO</option>
+              <option value="EN REPARACION">EN REPARACION</option>
+              <option value="REPARADO">REPARADO</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="edit-obra-certificado">URL Certificado</label>
+            <input type="url" id="edit-obra-certificado" class="form-control" placeholder="https://..." />
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="edit-obra-informe-fase2">URL Informe Fase 2</label>
+            <input type="url" id="edit-obra-informe-fase2" class="form-control" placeholder="https://..." />
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="edit-obra-proyecto-apuntalamiento">URL Proyecto Apuntalamiento</label>
+            <input type="url" id="edit-obra-proyecto-apuntalamiento" class="form-control" placeholder="https://..." />
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="edit-obra-proyecto-reparacion">URL Proyecto Reparación</label>
+            <input type="url" id="edit-obra-proyecto-reparacion" class="form-control" placeholder="https://..." />
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="edit-obra-informe">URL Informe de Cierre</label>
+            <input type="url" id="edit-obra-informe" class="form-control" placeholder="https://..." />
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="edit-obra-ficha">URL Ficha Ejecutiva</label>
+            <input type="url" id="edit-obra-ficha" class="form-control" placeholder="https://..." />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="UI.closeModal('modal-edit-obra')">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: CREAR / EDITAR ACTIVIDAD (TABLA 3)
+       ======================================================================== -->
+  <div id="modal-actividad" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-act-title">Nueva Actividad de Obra</h3>
+        <button type="button" class="btn btn-ghost btn-icon" onclick="UI.closeModal('modal-actividad')">
+          <i data-lucide="x" width="18" height="18"></i>
+        </button>
+      </div>
+      <form id="form-actividad" onsubmit="ActividadesController.saveActividad(event)">
+        <div class="modal-body form-grid-2">
+          <input type="hidden" id="act-form-id" />
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="act-form-obra-id">Edificio / Proyecto Asociado <span class="req">*</span></label>
+            <select id="act-form-obra-id" class="form-control" required></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="act-form-actividad">Nombre de la Actividad <span class="req">*</span></label>
+            <input type="text" id="act-form-actividad" class="form-control" placeholder="Ej. Reforzamiento estructural de columnas" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="act-form-responsable">Responsable <span class="req">*</span></label>
+            <input type="text" id="act-form-responsable" class="form-control" placeholder="Ej. Ing. Carlos Rojas" required />
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="act-form-descripcion">Descripción Detallada <span class="req">*</span></label>
+            <textarea id="act-form-descripcion" class="form-control" placeholder="Detalle el alcance técnico, materiales o frentes de trabajo..." required></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="act-form-inicio">Fecha de Inicio <span class="req">*</span></label>
+            <input type="date" id="act-form-inicio" class="form-control" onchange="ActividadesController.calculateDuration()" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="act-form-fin">Fecha de Finalización <span class="req">*</span></label>
+            <input type="date" id="act-form-fin" class="form-control" onchange="ActividadesController.calculateDuration()" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="act-form-duracion">Duración Estimada <span class="req">*</span></label>
+            <input type="text" id="act-form-duracion" class="form-control" placeholder="Ej. 15 días" required />
+            <span class="form-hint">Calculada automáticamente (editable).</span>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="act-form-estatus">Estatus de Actividad <span class="req">*</span></label>
+            <select id="act-form-estatus" class="form-control" required>
+              <option value="INICIO">INICIO</option>
+              <option value="PROCESO">PROCESO</option>
+              <option value="FIN">FIN</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="UI.closeModal('modal-actividad')">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Actividad</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: EDITAR INFORME DE OBRA (TABLA 4)
+       ======================================================================== -->
+  <div id="modal-informe" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>Actualizar Informe de Obra</h3>
+        <button type="button" class="btn btn-ghost btn-icon" onclick="UI.closeModal('modal-informe')">
+          <i data-lucide="x" width="18" height="18"></i>
+        </button>
+      </div>
+      <form id="form-informe" onsubmit="InformesController.saveEditedInforme(event)">
+        <div class="modal-body form-grid-2">
+          <input type="hidden" id="inf-form-id" />
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="inf-form-edificio">Edificio / Proyecto</label>
+            <input type="text" id="inf-form-edificio" class="form-control" disabled style="background-color: var(--bg-subtle); font-weight: 600;" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inf-form-cierre">Informe de Cierre <span class="req">*</span></label>
+            <select id="inf-form-cierre" class="form-control" required>
+              <option value="PENDIENTE">PENDIENTE</option>
+              <option value="EN REVISION">EN REVISION</option>
+              <option value="CULMINADO">CULMINADO</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inf-form-resumen">Resumen Ejecutivo <span class="req">*</span></label>
+            <select id="inf-form-resumen" class="form-control" required>
+              <option value="PENDIENTE">PENDIENTE</option>
+              <option value="EN REVISION">EN REVISION</option>
+              <option value="CULMINADO">CULMINADO</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label class="form-label" for="inf-form-observaciones">Observaciones y Notas de Seguimiento</label>
+            <textarea id="inf-form-observaciones" class="form-control" placeholder="Ingrese comentarios sobre revisiones técnicas, firmas pendientes o entrega documental..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="UI.closeModal('modal-informe')">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Informe</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: CREAR / EDITAR USUARIO (TABLA 1)
+       ======================================================================== -->
+  <div id="modal-user" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-user-title">Nuevo Usuario</h3>
+        <button type="button" class="btn btn-ghost btn-icon" onclick="UI.closeModal('modal-user')">
+          <i data-lucide="x" width="18" height="18"></i>
+        </button>
+      </div>
+      <form id="form-user" onsubmit="UsersController.saveUser(event)">
+        <div class="modal-body form-grid-2">
+          <input type="hidden" id="user-form-id" />
+
+          <div class="form-group">
+            <label class="form-label" for="user-form-nombre">Nombre Completo <span class="req">*</span></label>
+            <input type="text" id="user-form-nombre" class="form-control" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="user-form-cedula">Cédula <span class="req">*</span></label>
+            <input type="text" id="user-form-cedula" class="form-control" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="user-form-correo">Correo Electrónico <span class="req">*</span></label>
+            <input type="email" id="user-form-correo" class="form-control" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="user-form-password">Contraseña <span class="req">*</span></label>
+            <input type="text" id="user-form-password" class="form-control" minlength="6" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="user-form-rol">Rol del Sistema <span class="req">*</span></label>
+            <select id="user-form-rol" class="form-control" required></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="user-form-autorizado">Estado de Acceso <span class="req">*</span></label>
+            <select id="user-form-autorizado" class="form-control" required>
+              <option value="true">AUTORIZADO (Activo)</option>
+              <option value="false">PENDIENTE (Bloqueado)</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="UI.closeModal('modal-user')">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Usuario</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: CONFIRMACIÓN PERSONALIZADA (SIN window.confirm)
+       ======================================================================== -->
+  <div id="modal-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <h3 id="confirm-title">Confirmar Acción</h3>
+        <button type="button" class="btn btn-ghost btn-icon" onclick="UI.closeModal('modal-confirm')">
+          <i data-lucide="x" width="18" height="18"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message" style="font-size: 0.9rem; color: var(--text-secondary);"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="UI.closeModal('modal-confirm')">Cancelar</button>
+        <button type="button" id="confirm-accept-btn" class="btn btn-danger">Eliminar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       LÓGICA DE NEGOCIO, SUPABASE CLOUD STORE Y ARQUITECTURA (app.js)
+       ======================================================================== -->
+  <script>
+    'use strict';
+
+    /**
+     * ========================================================================
+     * 0. CONFIGURACIÓN DE CONEXIÓN A SUPABASE
+     * ========================================================================
+     * Reemplaza los valores de SUPABASE_URL y SUPABASE_ANON_KEY con las
+     * credenciales de tu proyecto en Supabase (Project Settings -> API).
+     * Mientras mantengan los valores placeholder, el sistema operará en
+     * modo LocalStorage de respaldo automáticamente.
+     */
+    const SUPABASE_CONFIG = {
+      URL: 'https://atcfwhkwdjvxzqtqmuay.supabase.co',
+      ANON_KEY: 'sb_publishable_Teaj86z7cbwAx0wQmRATyQ_5fgvvBWv'
+    };
+
+    const isSupabaseConfigured =
+      SUPABASE_CONFIG.URL.startsWith('https://') &&
+      SUPABASE_CONFIG.URL.includes('atcfwhkwdjvxzqtqmuay') &&
+      SUPABASE_CONFIG.ANON_KEY === 'sb_publishable_Teaj86z7cbwAx0wQmRATyQ_5fgvvBWv' &&
+      typeof window.supabase !== 'undefined';
+
+    let supabaseClient = null;
+    try {
+      if (isSupabaseConfigured) {
+        supabaseClient = window.supabase.createClient(SUPABASE_CONFIG.URL, SUPABASE_CONFIG.ANON_KEY, {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false
+          }
+        });
+      }
+    } catch (initErr) {
+      console.error('Error inicializando cliente Supabase:', initErr);
+    }
+
+    /**
+     * ========================================================================
+     * 1. CONSTANTES Y UTILIDADES GENERALES
+     * ========================================================================
+     */
+    const STORAGE_KEYS = {
+      USUARIOS: 'app_obras_usuarios',
+      REGISTROS: 'app_obras_registros',
+      ACTIVIDADES: 'app_obras_actividades',
+      INFORMES: 'app_obras_informes',
+      SESSION: 'app_obras_sesion_activa'
+    };
+
+    // Almacenamiento seguro en memoria + sessionStorage (evita SecurityError en iframes como Google Sites)
+    const SafeSession = {
+      memoryFallback: null,
+      get(key) {
+        try {
+          return sessionStorage.getItem(key) || this.memoryFallback;
+        } catch (e) {
+          return this.memoryFallback;
+        }
+      },
+      set(key, val) {
+        this.memoryFallback = val;
+        try {
+          sessionStorage.setItem(key, val);
+        } catch (e) {
+          // Ignorar bloqueo de almacenamiento en iframes estrictos
+        }
+      },
+      remove(key) {
+        this.memoryFallback = null;
+        try {
+          sessionStorage.removeItem(key);
+        } catch (e) {
+          // Ignorar bloqueo
+        }
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 10. CONTROLADOR DE USUARIOS Y REGLAS DE SEGURIDAD RBAC (TABLA 1)
+     * ========================================================================
+     */
+    const UsersController = {
+      canModifyTargetUser(currentUser, targetUser) {
+        if (!currentUser || !['SUPER', 'ADMIN'].includes(currentUser.rol)) return false;
+        if (targetUser && targetUser.rol === 'SUPER' && currentUser.rol !== 'SUPER') {
+          return false;
+        }
+        return true;
+      },
+
+      populateRoleOptions(currentUser, selectedRole = 'USUARIO') {
+        const select = document.getElementById('user-form-rol');
+        const allowedRoles = currentUser.rol === 'SUPER'
+          ? ['SUPER', 'ADMIN', 'USUARIO', 'LECTOR']
+          : ['ADMIN', 'USUARIO', 'LECTOR'];
+
+        select.innerHTML = allowedRoles
+          .map(r => `<option value="${r}" ${r === selectedRole ? 'selected' : ''}>${r}</option>`)
+          .join('');
+      },
+
+      renderTable() {
+        const currentUser = Store.getSessionUser();
+        if (!currentUser || !['SUPER', 'ADMIN'].includes(currentUser.rol)) return;
+
+        const tbody = document.getElementById('tbody-usuarios');
+        const search = document.getElementById('filter-user-search').value.trim().toLowerCase();
+        const rolFilter = document.getElementById('filter-user-rol').value;
+
+        const users = Store.getUsers().filter(u => {
+          const matchesSearch =
+            u.nombre.toLowerCase().includes(search) ||
+            u.cedula.toLowerCase().includes(search) ||
+            u.correo.toLowerCase().includes(search);
+          const matchesRol = !rolFilter || u.rol === rolFilter;
+          return matchesSearch && matchesRol;
+        });
+
+        tbody.innerHTML = users.map(u => {
+          const canModify = this.canModifyTargetUser(currentUser, u);
+          const isSelf = currentUser.id === u.id;
+
+          return `
+            <tr>
+              <td>
+                <div style="font-weight: 600;">${escapeHTML(u.nombre)} ${isSelf ? '<span style="font-size:0.72rem; color:var(--primary-700);">(Tú)</span>' : ''}</div>
+                <div style="font-size: 0.76rem; color: var(--text-secondary);">${escapeHTML(u.correo)}</div>
+              </td>
+              <td style="font-family: monospace; font-size: 0.82rem;">${escapeHTML(u.cedula)}</td>
+              <td style="font-size: 0.8rem; color: var(--text-secondary);">${escapeHTML(u.fecha_registro)}</td>
+              <td>
+                <span class="badge role-${u.rol}">${escapeHTML(u.rol)}</span>
+              </td>
+              <td>
+                <label class="switch" title="${canModify ? 'Alternar autorización' : 'Bloqueado por nivel de permisos'}">
+                  <input type="checkbox"
+                         ${u.autorizado ? 'checked' : ''}
+                         ${!canModify || isSelf ? 'disabled' : ''}
+                         onchange="UsersController.toggleAuthorization('${u.id}', this.checked)" />
+                  <span class="slider"></span>
+                </label>
+              </td>
+              <td>
+                ${canModify ? `
+                  <div class="actions-cell">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="UsersController.openEditModal('${u.id}')" title="Editar usuario">
+                      <i data-lucide="pencil" width="14" height="14"></i>
+                      Editar
+                    </button>
+                    <button type="button" class="btn btn-danger btn-sm"
+                            ${isSelf ? 'disabled title="No puedes eliminar tu propia cuenta"' : `onclick="UsersController.confirmDelete('${u.id}')" title="Eliminar usuario"`}>
+                      <i data-lucide="trash-2" width="14" height="14"></i>
+                    </button>
+                  </div>
+                ` : `
+                  <span style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.76rem; color: var(--text-muted);">
+                    <i data-lucide="lock" width="13" height="13"></i> Protegido (SUPER)
+                  </span>
+                `}
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+        if (window.lucide) lucide.createIcons();
+      },
+
+      openCreateModal() {
+        const currentUser = Store.getSessionUser();
+        if (!currentUser || !['SUPER', 'ADMIN'].includes(currentUser.rol)) return;
+
+        document.getElementById('modal-user-title').textContent = 'Registrar Nuevo Usuario';
+        document.getElementById('form-user').reset();
+        document.getElementById('user-form-id').value = '';
+        this.populateRoleOptions(currentUser, 'USUARIO');
+        document.getElementById('user-form-autorizado').value = 'true';
+
+        UI.openModal('modal-user');
+      },
+
+      openEditModal(userId) {
+        const currentUser = Store.getSessionUser();
+        const targetUser = Store.getUsers().find(u => u.id === userId);
+        if (!targetUser) return;
+
+        if (!this.canModifyTargetUser(currentUser, targetUser)) {
+          UI.toast('Error de Permisos', 'Un usuario ADMIN no puede editar a un usuario SUPER.', 'error');
+          return;
+        }
+
+        document.getElementById('modal-user-title').textContent = 'Editar Usuario';
+        document.getElementById('user-form-id').value = targetUser.id;
+        document.getElementById('user-form-nombre').value = targetUser.nombre;
+        document.getElementById('user-form-cedula').value = targetUser.cedula;
+        document.getElementById('user-form-correo').value = targetUser.correo;
+        document.getElementById('user-form-password').value = targetUser.password;
+        this.populateRoleOptions(currentUser, targetUser.rol);
+        document.getElementById('user-form-autorizado').value = String(targetUser.autorizado);
+
+        UI.openModal('modal-user');
+      },
+
+      async saveUser(event) {
+        event.preventDefault();
+        const currentUser = Store.getSessionUser();
+        if (!currentUser || !['SUPER', 'ADMIN'].includes(currentUser.rol)) return;
+
+        const id = document.getElementById('user-form-id').value;
+        const nombre = document.getElementById('user-form-nombre').value.trim();
+        const cedula = document.getElementById('user-form-cedula').value.trim();
+        const correo = document.getElementById('user-form-correo').value.trim().toLowerCase();
+        const password = document.getElementById('user-form-password').value;
+        const rol = document.getElementById('user-form-rol').value;
+        const autorizado = document.getElementById('user-form-autorizado').value === 'true';
+
+        if (rol === 'SUPER' && currentUser.rol !== 'SUPER') {
+          UI.toast('Error de Seguridad', 'No tiene privilegios para asignar el rol SUPER.', 'error');
+          return;
+        }
+
+        const users = Store.getUsers();
+        const emailExists = users.some(u => u.correo.toLowerCase() === correo && u.id !== id);
+        if (emailExists) {
+          UI.toast('Correo Duplicado', 'Ya existe otro usuario con este correo electrónico.', 'error');
+          return;
+        }
+
+        try {
+          if (id) {
+            const target = users.find(u => u.id === id);
+            if (!target) return;
+
+            if (!this.canModifyTargetUser(currentUser, target)) {
+              UI.toast('Error de Permisos', 'No puede modificar un usuario SUPER.', 'error');
+              return;
+            }
+
+            await Store.updateUser(id, {
+              nombre,
+              cedula,
+              correo,
+              password,
+              rol,
+              autorizado
+            });
+            UI.toast('Usuario Actualizado', `Los datos de ${nombre} fueron guardados.`, 'success');
+          } else {
+            await Store.createUser({
+              id: generateId('usr'),
+              nombre,
+              cedula,
+              correo,
+              password,
+              fecha_registro: getTodayISO(),
+              rol,
+              autorizado
+            });
+            UI.toast('Usuario Creado', `${nombre} fue registrado correctamente.`, 'success');
+          }
+
+          UI.closeModal('modal-user');
+          this.renderTable();
+        } catch (err) {
+          UI.toast('Error al Guardar Usuario', err.message, 'error');
+        }
+      },
+
+      async toggleAuthorization(userId, newStatus) {
+        const currentUser = Store.getSessionUser();
+        const target = Store.getUsers().find(u => u.id === userId);
+        if (!target) return;
+
+        if (!this.canModifyTargetUser(currentUser, target)) {
+          UI.toast('Error de Permisos', 'No tiene permisos para modificar este usuario.', 'error');
+          this.renderTable();
+          return;
+        }
+
+        try {
+          await Store.updateUser(userId, { autorizado: newStatus });
+          UI.toast(
+            newStatus ? 'Usuario Autorizado' : 'Acceso Revocado',
+            `${target.nombre} ahora está ${newStatus ? 'habilitado' : 'bloqueado'}.`,
+            newStatus ? 'success' : 'warning'
+          );
+        } catch (err) {
+          UI.toast('Error al Cambiar Estado', err.message, 'error');
+          this.renderTable();
+        }
+      },
+
+      confirmDelete(userId) {
+        const currentUser = Store.getSessionUser();
+        const targetUser = Store.getUsers().find(u => u.id === userId);
+        if (!targetUser) return;
+
+        if (!this.canModifyTargetUser(currentUser, targetUser)) {
+      /* --- Gestión de Sesión --- */
+      getSessionUser() {
+        try {
+          const sessionId = SafeSession.get(STORAGE_KEYS.SESSION);
+          if (!sessionId) return null;
+          const users = this.getUsers();
+          const current = users.find(u => u.id === sessionId);
+          if (!current || current.autorizado !== true) {
+            SafeSession.remove(STORAGE_KEYS.SESSION);
+            return null;
+          }
+          return current;
+        } catch (e) {
+          return null;
+        }
+      },
+
+      setSessionUser(userId) {
+        SafeSession.set(STORAGE_KEYS.SESSION, userId);
+      },
+
+      clearSession() {
+        SafeSession.remove(STORAGE_KEYS.SESSION);
+      }
+    };
+
+    /**
+     * ========================================================================
+     * 11. INICIALIZACIÓN GLOBAL DE LA APLICACIÓN
+     * ========================================================================
+     */
+    const App = {
+      async init() {
+        await Store.init();
+        this.render();
+      },
+
+      render() {
+        const currentUser = Store.getSessionUser();
+        const viewAuth = document.getElementById('view-auth');
+        const viewDashboard = document.getElementById('view-dashboard');
+
+        if (!currentUser) {
+          viewAuth.classList.remove('hidden');
+          viewDashboard.classList.add('hidden');
+        } else {
+          viewAuth.classList.add('hidden');
+          viewDashboard.classList.remove('hidden');
+          DashboardController.setupRBAC(currentUser);
+        }
+
+        if (window.lucide) lucide.createIcons();
+      }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => App.init());
+  </script>
+</body>
+</html>
